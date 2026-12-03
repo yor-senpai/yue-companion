@@ -1,0 +1,16 @@
+{
+  "name": "riko-vrm-viewer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/viewer.js --bundle --minify --format=iife --outfile=../app/src/main/assets/web/viewer.bundle.js"
+  },
+  "dependencies": {
+    "@pixiv/three-vrm": "3.4.1",
+    "three": "0.179.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0"
+  }
+}

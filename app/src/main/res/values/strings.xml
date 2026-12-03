@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">UA Companion</string>
+    <string name="status_disconnected">Offline • Tap Mic or Connect</string>
+    <string name="status_connecting">Connecting to Gemini Live…</string>
+    <string name="status_ready">Live • Listening</string>
+    <string name="status_muted">Connected • Mic Muted</string>
+    <string name="status_speaking">Riko is speaking…</string>
+    <string name="hint_message">Message Riko…</string>
+    <string name="default_system_prompt">You are a helpful AI companion named Riko. You speak like a slightly snarky, playful anime girl, and you always refer to the user as \"senpai\". Keep your spoken replies concise, expressive, and conversational.</string>
+</resources>

@@ -1,0 +1,58 @@
+name: Build and Release Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Run unit tests
+        run: gradle testReleaseUnitTest
+
+      - name: Build release APK
+        run: gradle assembleRelease
+
+      - name: Prepare APK asset
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk ua-companion.apk
+          ls -lh ua-companion.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ua-companion-apk
+          path: ua-companion.apk
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: UA Companion v1.0.0 (Riko Gemini Live APK)
+          body: |
+            Riko VRM AI Companion for Android powered by **Gemini Live** bidirectional audio, optimized for 2GB RAM phones.
+
+            - Brain & Voice: Gemini Live API (`BidiGenerateContent`)
+            - 3D Avatar: Bundled Riko VRM (`sample_avatar.vrm`) with offline Three.js + `@pixiv/three-vrm`
+            - 2GB RAM optimizations: 30 FPS / 1.0x WebGL Safe Mode, bounded streaming PCM buffers
+          files: ua-companion.apk

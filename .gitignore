@@ -1,0 +1,9 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+web-builder/node_modules/
+*.apk
+*.aab
