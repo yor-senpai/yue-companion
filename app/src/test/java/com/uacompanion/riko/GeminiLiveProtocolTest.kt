@@ -3,17 +3,25 @@ package com.uacompanion.riko
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GeminiLiveProtocolTest {
 
     @Test
+    fun defaultSystemPrompt_enforcesUaIdentityWithoutRiko() {
+        assertTrue(Prefs.DEFAULT_SYSTEM_PROMPT.contains("Your name is UA"))
+        assertTrue(Prefs.DEFAULT_SYSTEM_PROMPT.contains("Never introduce yourself as Riko"))
+        assertFalse(Prefs.DEFAULT_SYSTEM_PROMPT.contains("named Riko"))
+    }
+
+    @Test
     fun buildSetupJson_containsGeminiLiveAudioConfig() {
         val raw = GeminiLiveProtocol.buildSetupJson(
             model = "gemini-2.5-flash-native-audio-preview-12-2025",
             voiceName = "Aoede",
-            systemPrompt = "You are Riko."
+            systemPrompt = Prefs.DEFAULT_SYSTEM_PROMPT
         )
         val root = JSONObject(raw)
         val setup = root.getJSONObject("setup")
@@ -41,12 +49,12 @@ class GeminiLiveProtocolTest {
     }
 
     @Test
-    fun parseServerMessage_extractsAudioTranscriptAndFlags() {
+    fun parseServerMessage_extractsAudioTranscriptSampleRateAndFlags() {
         val msg = """
             {
               "serverContent": {
-                "inputTranscription": {"text": "Hey Riko"},
-                "outputTranscription": {"text": "What is it, senpai?"},
+                "inputTranscription": {"text": "What is your name?"},
+                "outputTranscription": {"text": "My name is UA."},
                 "modelTurn": {
                   "parts": [
                     {"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": "AQIDBA=="}}
@@ -59,11 +67,81 @@ class GeminiLiveProtocolTest {
         """.trimIndent()
 
         val events = GeminiLiveProtocol.parseServerMessage(msg)
-        assertTrue(events.any { it is LiveServerEvent.InputTranscript && it.text == "Hey Riko" })
-        assertTrue(events.any { it is LiveServerEvent.OutputTranscript && it.text == "What is it, senpai?" })
+        assertTrue(events.any { it is LiveServerEvent.InputTranscript && it.text == "What is your name?" })
+        assertTrue(events.any { it is LiveServerEvent.OutputTranscript && it.text == "My name is UA." })
         val audio = events.filterIsInstance<LiveServerEvent.AudioChunk>().first()
         assertArrayEquals(byteArrayOf(0x01, 0x02, 0x03, 0x04), audio.pcmBytes)
+        assertEquals(24000, audio.sampleRateHz)
         assertTrue(events.any { it is LiveServerEvent.TurnComplete })
+    }
+
+    @Test
+    fun boundedPcmQueue_preservesFifoOrderAndHandlesInterrupt() {
+        val queue = BoundedPcmQueue(maxBufferBytes = 1024)
+        val c1 = byteArrayOf(1, 1, 1, 1)
+        val c2 = byteArrayOf(2, 2, 2, 2)
+        val c3 = byteArrayOf(3, 3, 3, 3)
+
+        assertTrue(queue.enqueue(c1, 24000))
+        assertTrue(queue.enqueue(c2, 24000))
+        assertTrue(queue.enqueue(c3, 24000))
+        assertEquals(3, queue.depth())
+        assertEquals(12, queue.bufferedBytes())
+
+        assertArrayEquals(c1, queue.take(10)?.bytes)
+        assertArrayEquals(c2, queue.take(10)?.bytes)
+
+        val prevGen = queue.currentGeneration()
+        val nextGen = queue.interrupt()
+        assertTrue(nextGen > prevGen)
+        assertEquals(0, queue.depth())
+        assertEquals(0, queue.bufferedBytes())
+    }
+
+    @Test
+    fun boundedPcmQueue_appliesBackpressureWithoutDroppingOldest() {
+        val queue = BoundedPcmQueue(maxBufferBytes = 8)
+        assertTrue(queue.enqueue(byteArrayOf(1, 2, 3, 4), 24000))
+        assertTrue(queue.enqueue(byteArrayOf(5, 6, 7, 8), 24000))
+
+        // Unblock consumer after 40ms so 3rd chunk succeeds without dropping chunk 1
+        Thread {
+            Thread.sleep(40)
+            queue.take(10)
+        }.start()
+
+        assertTrue(queue.enqueue(byteArrayOf(9, 10, 11, 12), 24000, waitTimeoutMs = 500L))
+        assertArrayEquals(byteArrayOf(5, 6, 7, 8), queue.take(10)?.bytes)
+        assertArrayEquals(byteArrayOf(9, 10, 11, 12), queue.take(10)?.bytes)
+    }
+
+    @Test
+    fun vrmQualityAndDeviceCapability_defaultIsMediumAndClassifiesMultiSignal() {
+        assertEquals(VrmQuality.MEDIUM, VrmQuality.fromName(null))
+        assertEquals(VrmQuality.MEDIUM, VrmQuality.fromName("unknown"))
+
+        assertEquals(
+            CapabilityTier.LOW,
+            DeviceCapability.classifyCapability(
+                totalRamMb = 2048,
+                availableRamMb = 380,
+                isLowMemory = true,
+                memoryClassMb = 96,
+                cpuCores = 4,
+                maxTextureSize = 2048
+            )
+        )
+        assertEquals(
+            CapabilityTier.HIGH,
+            DeviceCapability.classifyCapability(
+                totalRamMb = 8192,
+                availableRamMb = 3200,
+                isLowMemory = false,
+                memoryClassMb = 384,
+                cpuCores = 8,
+                maxTextureSize = 8192
+            )
+        )
     }
 
     @Test

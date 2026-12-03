@@ -3,6 +3,7 @@
     <color name="bg_dark">#0C0B12</color>
     <color name="surface_panel">#CC181626</color>
     <color name="surface_card">#1F1C30</color>
+    <color name="surface_card_selected">#342959</color>
     <color name="accent_purple">#8B5CF6</color>
     <color name="accent_pink">#EC4899</color>
     <color name="accent_green">#10B981</color>

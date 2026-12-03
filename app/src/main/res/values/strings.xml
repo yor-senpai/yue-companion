@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">UA Companion</string>
+    <string name="app_name">Yue</string>
     <string name="status_disconnected">Offline • Tap Mic or Connect</string>
     <string name="status_connecting">Connecting to Gemini Live…</string>
-    <string name="status_ready">Live • Listening</string>
+    <string name="status_ready">Live • Mic Listening</string>
     <string name="status_muted">Connected • Mic Muted</string>
-    <string name="status_speaking">Riko is speaking…</string>
-    <string name="hint_message">Message Riko…</string>
-    <string name="default_system_prompt">You are a helpful AI companion named Riko. You speak like a slightly snarky, playful anime girl, and you always refer to the user as \"senpai\". Keep your spoken replies concise, expressive, and conversational.</string>
+    <string name="status_speaking">UA is speaking…</string>
+    <string name="hint_message">Message UA…</string>
+    <string name="default_system_prompt">You are UA, an AI companion. Your name is UA. If someone asks your name, always answer that your name is UA. Never introduce yourself as Riko. Your identity and personality belong to UA.</string>
 </resources>

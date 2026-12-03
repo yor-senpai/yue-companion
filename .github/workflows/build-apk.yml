@@ -35,24 +35,27 @@ jobs:
 
       - name: Prepare APK asset
         run: |
-          cp app/build/outputs/apk/release/app-release.apk ua-companion.apk
-          ls -lh ua-companion.apk
+          cp app/build/outputs/apk/release/app-release.apk yue-companion.apk
+          ls -lh yue-companion.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ua-companion-apk
-          path: ua-companion.apk
+          name: yue-companion-apk
+          path: yue-companion.apk
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: UA Companion v1.0.0 (Riko Gemini Live APK)
+          tag_name: v2.0.0
+          name: Yue Companion v2.0.0 (UA Gemini Live APK)
           body: |
-            Riko VRM AI Companion for Android powered by **Gemini Live** bidirectional audio, optimized for 2GB RAM phones.
+            **Yue** Android VRM AI Companion (**UA** persona) powered by **Gemini Live** bidirectional audio.
 
-            - Brain & Voice: Gemini Live API (`BidiGenerateContent`)
-            - 3D Avatar: Bundled Riko VRM (`sample_avatar.vrm`) with offline Three.js + `@pixiv/three-vrm`
-            - 2GB RAM optimizations: 30 FPS / 1.0x WebGL Safe Mode, bounded streaming PCM buffers
-          files: ua-companion.apk
+            ### Highlights
+            - App name **Yue** with permanent **UA** AI identity
+            - Fixed Gemini Live audio truncation with backpressure-aware FIFO buffering & full `AudioTrack.write()` loop
+            - Validated persistent Custom `.vrm` import + visible Reset to Default UA Model
+            - Manual **HIGH / MEDIUM (default) / LOW** VRM quality profiles with real resolution scaling, texture downscaling, shadow/lighting control, and device RAM capability detection
+            - Organized 6-section Settings & live Audio/WebGL Diagnostics
+          files: yue-companion.apk

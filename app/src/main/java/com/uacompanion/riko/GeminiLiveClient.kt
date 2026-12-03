@@ -13,7 +13,7 @@ class GeminiLiveClient(
 ) {
     interface Listener {
         fun onConnected()
-        fun onAudioReceived(pcm24kBytes: ByteArray)
+        fun onAudioReceived(pcmBytes: ByteArray, sampleRateHz: Int)
         fun onInputTranscript(text: String)
         fun onOutputTranscript(text: String)
         fun onInterrupted()
@@ -81,7 +81,8 @@ class GeminiLiveClient(
                         isSetupDone = true
                         listener.onConnected()
                     }
-                    is LiveServerEvent.AudioChunk -> listener.onAudioReceived(event.pcmBytes)
+                    is LiveServerEvent.AudioChunk ->
+                        listener.onAudioReceived(event.pcmBytes, event.sampleRateHz)
                     is LiveServerEvent.InputTranscript -> listener.onInputTranscript(event.text)
                     is LiveServerEvent.OutputTranscript -> listener.onOutputTranscript(event.text)
                     is LiveServerEvent.ModelText -> listener.onOutputTranscript(event.text)

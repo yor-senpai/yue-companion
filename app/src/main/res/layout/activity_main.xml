@@ -17,89 +17,110 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:orientation="vertical"
         android:paddingHorizontal="12dp"
         android:paddingTop="10dp"
         android:paddingBottom="6dp">
 
         <LinearLayout
-            android:id="@+id/statusPill"
-            android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_pill"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
             android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="14dp">
+            android:orientation="horizontal">
 
-            <View
-                android:id="@+id/statusDot"
-                android:layout_width="9dp"
-                android:layout_height="9dp"
-                android:background="@drawable/bg_pill"
-                android:backgroundTint="@color/text_secondary" />
-
-            <TextView
-                android:id="@+id/statusText"
+            <LinearLayout
+                android:id="@+id/statusPill"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
+                android:layout_height="38dp"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="@string/status_disconnected"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp" />
+                android:background="@drawable/bg_pill"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp">
+
+                <View
+                    android:id="@+id/statusDot"
+                    android:layout_width="9dp"
+                    android:layout_height="9dp"
+                    android:background="@drawable/bg_pill"
+                    android:backgroundTint="@color/text_secondary" />
+
+                <TextView
+                    android:id="@+id/statusText"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/status_disconnected"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnToggleChat"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_pill"
+                android:contentDescription="Toggle Transcript"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_chat"
+                app:tint="@color/text_primary" />
+
+            <ImageButton
+                android:id="@+id/btnResetCamera"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:contentDescription="Reset Camera"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_refresh"
+                app:tint="@color/text_primary" />
+
+            <ImageButton
+                android:id="@+id/btnLoadVrm"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:contentDescription="Import VRM"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_folder"
+                app:tint="@color/text_primary" />
+
+            <ImageButton
+                android:id="@+id/btnSettings"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:contentDescription="Settings"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_settings"
+                app:tint="@color/text_primary" />
         </LinearLayout>
 
-        <ImageButton
-            android:id="@+id/btnToggleChat"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:layout_marginStart="8dp"
+        <!-- Compact Avatar & Quality Status Chip -->
+        <TextView
+            android:id="@+id/hudMetaText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
             android:background="@drawable/bg_pill"
-            android:contentDescription="Toggle Transcript"
-            android:padding="9dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_chat"
-            app:tint="@color/text_primary" />
-
-        <ImageButton
-            android:id="@+id/btnResetCamera"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:layout_marginStart="6dp"
-            android:background="@drawable/bg_pill"
-            android:contentDescription="Reset Camera"
-            android:padding="9dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_refresh"
-            app:tint="@color/text_primary" />
-
-        <ImageButton
-            android:id="@+id/btnLoadVrm"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:layout_marginStart="6dp"
-            android:background="@drawable/bg_pill"
-            android:contentDescription="Import VRM"
-            android:padding="9dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_folder"
-            app:tint="@color/text_primary" />
-
-        <ImageButton
-            android:id="@+id/btnSettings"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:layout_marginStart="6dp"
-            android:background="@drawable/bg_pill"
-            android:contentDescription="Settings"
-            android:padding="9dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_settings"
-            app:tint="@color/text_primary" />
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="4dp"
+            android:text="UA Default • MEDIUM • Loading…"
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp" />
     </LinearLayout>
 
     <!-- Bottom Controls & Transcript Overlay -->
@@ -126,7 +147,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:lineSpacingMultiplier="1.2"
-                android:text="Tap the Mic button to talk with Riko, or type below."
+                android:text="Tap the Mic button to talk with UA, or type below."
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
         </ScrollView>
@@ -179,7 +200,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:contentDescription="Talk to Riko"
+                android:contentDescription="Talk to UA"
                 app:backgroundTint="@color/accent_purple"
                 app:fabCustomSize="54dp"
                 app:srcCompat="@drawable/ic_mic_off"

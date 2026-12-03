@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "ua-companion"
+rootProject.name = "yue-companion"
 include(":app")

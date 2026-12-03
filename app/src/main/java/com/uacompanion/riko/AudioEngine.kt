@@ -9,10 +9,136 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
+import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
 import kotlin.math.sqrt
+
+data class PcmAudioPacket(
+    val bytes: ByteArray,
+    val sampleRateHz: Int,
+    val generation: Long
+)
+
+data class AudioDiagnostics(
+    val chunksReceived: Long = 0,
+    val bytesReceived: Long = 0,
+    val queueDepth: Int = 0,
+    val queuedBytes: Int = 0,
+    val queueOverflows: Long = 0,
+    val bytesWritten: Long = 0,
+    val partialWrites: Long = 0,
+    val playbackInterruptions: Long = 0,
+    val turnCompletions: Long = 0,
+    val audioTrackErrors: Long = 0,
+    val inputSampleRateHz: Int = 16000,
+    val outputSampleRateHz: Int = 24000,
+    val isRecording: Boolean = false,
+    val isPlaying: Boolean = false
+)
+
+/**
+ * FIFO, backpressure-aware bounded PCM queue that preserves chunk order and
+ * never silently drops normal speech chunks on bursts.
+ */
+class BoundedPcmQueue(
+    private val maxBufferBytes: Int = DEFAULT_MAX_BUFFER_BYTES
+) {
+    private val lock = Object()
+    private val queue = ArrayDeque<PcmAudioPacket>()
+    private var totalBytes = 0
+    private var closed = false
+    private val generationCounter = AtomicLong(1L)
+
+    fun currentGeneration(): Long = generationCounter.get()
+
+    fun enqueue(bytes: ByteArray, sampleRateHz: Int, waitTimeoutMs: Long = 2000L): Boolean {
+        if (bytes.isEmpty()) return true
+        val deadline = System.currentTimeMillis() + waitTimeoutMs
+
+        synchronized(lock) {
+            val gen = generationCounter.get()
+            while (!closed && totalBytes > 0 && totalBytes + bytes.size > maxBufferBytes) {
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0) {
+                    return false
+                }
+                try {
+                    lock.wait(minOf(remaining, 100L))
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return false
+                }
+                if (generationCounter.get() != gen) {
+                    // Interrupted while waiting for backpressure: abort old-turn chunk cleanly
+                    return false
+                }
+            }
+            if (closed) return false
+
+            queue.addLast(PcmAudioPacket(bytes, sampleRateHz, gen))
+            totalBytes += bytes.size
+            lock.notifyAll()
+            return true
+        }
+    }
+
+    fun take(timeoutMs: Long): PcmAudioPacket? {
+        synchronized(lock) {
+            if (queue.isEmpty() && !closed && timeoutMs > 0) {
+                try {
+                    lock.wait(timeoutMs)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return null
+                }
+            }
+            if (queue.isEmpty()) return null
+            val pkt = queue.removeFirst()
+            totalBytes = (totalBytes - pkt.bytes.size).coerceAtLeast(0)
+            lock.notifyAll()
+            return pkt
+        }
+    }
+
+    fun interrupt(): Long {
+        synchronized(lock) {
+            val nextGen = generationCounter.incrementAndGet()
+            queue.clear()
+            totalBytes = 0
+            lock.notifyAll()
+            return nextGen
+        }
+    }
+
+    fun reopen() {
+        synchronized(lock) {
+            closed = false
+            lock.notifyAll()
+        }
+    }
+
+    fun closeAndClear() {
+        synchronized(lock) {
+            closed = true
+            generationCounter.incrementAndGet()
+            queue.clear()
+            totalBytes = 0
+            lock.notifyAll()
+        }
+    }
+
+    fun depth(): Int = synchronized(lock) { queue.size }
+
+    fun bufferedBytes(): Int = synchronized(lock) { totalBytes }
+
+    companion object {
+        // 4 MB ~= 83 seconds of 24kHz 16-bit mono PCM: plenty for long responses, safe on 2GB RAM
+        const val DEFAULT_MAX_BUFFER_BYTES = 4 * 1024 * 1024
+    }
+}
 
 class AudioEngine(
     private val onMicChunk: (ByteArray, Int) -> Unit,
@@ -25,133 +151,242 @@ class AudioEngine(
     private var recordThread: Thread? = null
 
     private var audioTrack: AudioTrack? = null
+    private var currentOutputRateHz = 24000
     private var playThread: Thread? = null
-    private val playbackQueue = ArrayBlockingQueue<ByteArray>(160)
+    private val playbackQueue = BoundedPcmQueue()
+    private val trackLock = Any()
 
-    @Volatile
-    private var isRecording = false
+    private val isRecordingFlag = AtomicBoolean(false)
+    private val isPlayerRunningFlag = AtomicBoolean(false)
+    private val lastSpeakingFlag = AtomicBoolean(false)
 
-    @Volatile
-    private var isPlayerRunning = false
+    private val chunksReceived = AtomicLong(0L)
+    private val bytesReceived = AtomicLong(0L)
+    private val queueOverflows = AtomicLong(0L)
+    private val bytesWritten = AtomicLong(0L)
+    private val partialWrites = AtomicLong(0L)
+    private val playbackInterruptions = AtomicLong(0L)
+    private val turnCompletions = AtomicLong(0L)
+    private val audioTrackErrors = AtomicLong(0L)
+    private val activeOutputSampleRate = AtomicInteger(24000)
 
-    @Volatile
-    private var lastSpeaking = false
-
-    fun startPlayback() {
-        if (isPlayerRunning) return
-        isPlayerRunning = true
-
-        val sampleRate = 24000
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        val bufferSize = maxOf(minBuf, sampleRate * 2 / 4)
-
-        audioTrack = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(bufferSize)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-
-        audioTrack?.play()
+    fun startPlayback(sampleRateHz: Int = 24000) {
+        if (isPlayerRunningFlag.get()) return
+        playbackQueue.reopen()
+        isPlayerRunningFlag.set(true)
+        ensureAudioTrack(sampleRateHz)
 
         playThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             var lastMouthUpdateMs = 0L
-            while (isPlayerRunning) {
-                try {
-                    val chunk = playbackQueue.poll(120, TimeUnit.MILLISECONDS)
-                    if (chunk == null) {
-                        if (lastSpeaking) {
-                            lastSpeaking = false
+            var idleSinceMs = 0L
+
+            while (isPlayerRunningFlag.get()) {
+                val packet = playbackQueue.take(120L)
+                if (packet == null) {
+                    if (lastSpeakingFlag.get()) {
+                        val now = System.currentTimeMillis()
+                        if (idleSinceMs == 0L) {
+                            idleSinceMs = now
+                        } else if (now - idleSinceMs >= 320L) {
+                            // Only close mouth after sustained silence gap so jitter doesn't clip speech
+                            lastSpeakingFlag.set(false)
                             onMouthLevel(0f)
                             onSpeakingChanged(false)
+                            idleSinceMs = 0L
                         }
-                        continue
                     }
+                    continue
+                }
 
-                    if (!lastSpeaking) {
-                        lastSpeaking = true
-                        onSpeakingChanged(true)
-                    }
+                idleSinceMs = 0L
+                if (packet.generation != playbackQueue.currentGeneration()) {
+                    continue
+                }
 
-                    audioTrack?.write(chunk, 0, chunk.size)
+                if (!lastSpeakingFlag.getAndSet(true)) {
+                    onSpeakingChanged(true)
+                }
 
-                    val now = System.currentTimeMillis()
-                    if (now - lastMouthUpdateMs >= 33L) {
-                        lastMouthUpdateMs = now
-                        val rms = computePcm16Rms(chunk)
-                        onMouthLevel(rms)
-                    }
-                } catch (_: InterruptedException) {
-                    break
-                } catch (_: Exception) {
-                    // Keep playback loop alive on transient errors
+                writePacketFully(packet)
+
+                val now = System.currentTimeMillis()
+                if (now - lastMouthUpdateMs >= 33L) {
+                    lastMouthUpdateMs = now
+                    onMouthLevel(computePcm16Rms(packet.bytes))
                 }
             }
-        }, "riko-audio-play").apply { start() }
+        }, "ua-audio-play").apply { start() }
     }
 
-    fun enqueuePcm24k(pcmBytes: ByteArray) {
-        if (!isPlayerRunning) startPlayback()
-        if (!playbackQueue.offer(pcmBytes)) {
-            playbackQueue.poll()
-            playbackQueue.offer(pcmBytes)
+    private fun ensureAudioTrack(sampleRateHz: Int): AudioTrack? {
+        synchronized(trackLock) {
+            if (audioTrack != null && currentOutputRateHz == sampleRateHz &&
+                audioTrack?.state == AudioTrack.STATE_INITIALIZED
+            ) {
+                return audioTrack
+            }
+
+            releaseTrackInternal()
+            currentOutputRateHz = sampleRateHz
+            activeOutputSampleRate.set(sampleRateHz)
+
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRateHz,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) {
+                audioTrackErrors.incrementAndGet()
+                return null
+            }
+
+            val bufferSize = maxOf(minBuf * 2, sampleRateHz * 2 / 2) // ~500ms smooth hardware ring
+            val track = try {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRateHz)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(bufferSize)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+            } catch (_: Exception) {
+                audioTrackErrors.incrementAndGet()
+                return null
+            }
+
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                track.release()
+                audioTrackErrors.incrementAndGet()
+                return null
+            }
+
+            track.play()
+            audioTrack = track
+            return track
         }
+    }
+
+    private fun writePacketFully(packet: PcmAudioPacket) {
+        val data = packet.bytes
+        var offset = 0
+        var track = ensureAudioTrack(packet.sampleRateHz) ?: return
+        var retriedAfterDeadObject = false
+
+        while (offset < data.size &&
+            isPlayerRunningFlag.get() &&
+            packet.generation == playbackQueue.currentGeneration()
+        ) {
+            val written = try {
+                track.write(data, offset, data.size - offset, AudioTrack.WRITE_BLOCKING)
+            } catch (_: Exception) {
+                AudioTrack.ERROR_INVALID_OPERATION
+            }
+
+            if (written > 0) {
+                offset += written
+                bytesWritten.addAndGet(written.toLong())
+                if (offset < data.size) {
+                    partialWrites.incrementAndGet()
+                }
+            } else if (written == 0) {
+                try {
+                    Thread.sleep(5L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                }
+            } else {
+                audioTrackErrors.incrementAndGet()
+                if (!retriedAfterDeadObject &&
+                    (written == AudioTrack.ERROR_DEAD_OBJECT || written == AudioTrack.ERROR_INVALID_OPERATION)
+                ) {
+                    retriedAfterDeadObject = true
+                    synchronized(trackLock) { releaseTrackInternal() }
+                    track = ensureAudioTrack(packet.sampleRateHz) ?: return
+                } else {
+                    return
+                }
+            }
+        }
+    }
+
+    fun enqueuePcm(pcmBytes: ByteArray, sampleRateHz: Int = 24000) {
+        if (pcmBytes.isEmpty()) return
+        if (!isPlayerRunningFlag.get()) startPlayback(sampleRateHz)
+
+        chunksReceived.incrementAndGet()
+        bytesReceived.addAndGet(pcmBytes.size.toLong())
+
+        val accepted = playbackQueue.enqueue(pcmBytes, sampleRateHz)
+        if (!accepted && isPlayerRunningFlag.get()) {
+            queueOverflows.incrementAndGet()
+        }
+    }
+
+    fun markTurnComplete() {
+        turnCompletions.incrementAndGet()
     }
 
     fun interruptPlayback() {
-        playbackQueue.clear()
-        try {
-            audioTrack?.pause()
-            audioTrack?.flush()
-            audioTrack?.play()
-        } catch (_: Exception) {
+        playbackInterruptions.incrementAndGet()
+        playbackQueue.interrupt()
+        synchronized(trackLock) {
+            try {
+                audioTrack?.pause()
+                audioTrack?.flush()
+                audioTrack?.play()
+            } catch (_: Exception) {
+                audioTrackErrors.incrementAndGet()
+            }
         }
-        if (lastSpeaking) {
-            lastSpeaking = false
+        if (lastSpeakingFlag.getAndSet(false)) {
             onMouthLevel(0f)
             onSpeakingChanged(false)
         }
     }
 
     fun stopPlayback() {
-        isPlayerRunning = false
-        playbackQueue.clear()
+        isPlayerRunningFlag.set(false)
+        playbackQueue.closeAndClear()
         playThread?.interrupt()
         playThread = null
-        try {
-            audioTrack?.stop()
-            audioTrack?.release()
-        } catch (_: Exception) {
+        synchronized(trackLock) {
+            releaseTrackInternal()
         }
-        audioTrack = null
-        if (lastSpeaking) {
-            lastSpeaking = false
+        if (lastSpeakingFlag.getAndSet(false)) {
             onMouthLevel(0f)
             onSpeakingChanged(false)
         }
     }
 
+    private fun releaseTrackInternal() {
+        try {
+            audioTrack?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            audioTrack?.release()
+        } catch (_: Exception) {
+        }
+        audioTrack = null
+    }
+
     @SuppressLint("MissingPermission")
     fun startRecording(): Boolean {
-        if (isRecording) return true
+        if (isRecordingFlag.get()) return true
 
-        val sampleRate = 16000
+        val sampleRate = INPUT_SAMPLE_RATE_HZ
         val minBuf = AudioRecord.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
@@ -185,30 +420,29 @@ class AudioEngine(
                 ns = NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
             }
         } catch (_: Exception) {
-            // Hardware audio effects are optional
+            // Optional hardware effects
         }
 
         audioRecord = record
-        isRecording = true
+        isRecordingFlag.set(true)
         record.startRecording()
 
         recordThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val frame = ByteArray(3200) // 100ms @ 16kHz 16-bit mono
-            while (isRecording) {
+            while (isRecordingFlag.get()) {
                 val read = record.read(frame, 0, frame.size)
                 if (read > 0) {
                     onMicChunk(frame, read)
                 }
             }
-        }, "riko-audio-rec").apply { start() }
+        }, "ua-audio-rec").apply { start() }
 
         return true
     }
 
     fun stopRecording() {
-        if (!isRecording) return
-        isRecording = false
+        if (!isRecordingFlag.getAndSet(false)) return
         recordThread?.interrupt()
         recordThread = null
         try {
@@ -226,12 +460,33 @@ class AudioEngine(
         audioRecord = null
     }
 
+    fun getDiagnostics(): AudioDiagnostics {
+        return AudioDiagnostics(
+            chunksReceived = chunksReceived.get(),
+            bytesReceived = bytesReceived.get(),
+            queueDepth = playbackQueue.depth(),
+            queuedBytes = playbackQueue.bufferedBytes(),
+            queueOverflows = queueOverflows.get(),
+            bytesWritten = bytesWritten.get(),
+            partialWrites = partialWrites.get(),
+            playbackInterruptions = playbackInterruptions.get(),
+            turnCompletions = turnCompletions.get(),
+            audioTrackErrors = audioTrackErrors.get(),
+            inputSampleRateHz = INPUT_SAMPLE_RATE_HZ,
+            outputSampleRateHz = activeOutputSampleRate.get(),
+            isRecording = isRecordingFlag.get(),
+            isPlaying = lastSpeakingFlag.get()
+        )
+    }
+
     fun release() {
         stopRecording()
         stopPlayback()
     }
 
     companion object {
+        const val INPUT_SAMPLE_RATE_HZ = 16000
+
         fun computePcm16Rms(pcmBytes: ByteArray): Float {
             val sampleCount = pcmBytes.size / 2
             if (sampleCount <= 0) return 0f

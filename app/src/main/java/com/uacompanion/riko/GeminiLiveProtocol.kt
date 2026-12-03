@@ -7,7 +7,9 @@ import org.json.JSONObject
 
 sealed class LiveServerEvent {
     data object SetupComplete : LiveServerEvent()
-    data class AudioChunk(val pcmBytes: ByteArray, val mimeType: String) : LiveServerEvent()
+    data class AudioChunk(val pcmBytes: ByteArray, val mimeType: String, val sampleRateHz: Int) :
+        LiveServerEvent()
+
     data class InputTranscript(val text: String) : LiveServerEvent()
     data class OutputTranscript(val text: String) : LiveServerEvent()
     data class ModelText(val text: String) : LiveServerEvent()
@@ -16,6 +18,8 @@ sealed class LiveServerEvent {
 }
 
 object GeminiLiveProtocol {
+
+    private val RATE_REGEX = Regex("rate=(\\d+)")
 
     fun buildEndpointUrl(apiKey: String): String {
         return "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
@@ -69,6 +73,11 @@ object GeminiLiveProtocol {
         return JSONObject().put("clientContent", clientContent).toString()
     }
 
+    fun parsePcmSampleRate(mimeType: String): Int {
+        val match = RATE_REGEX.find(mimeType) ?: return 24000
+        return match.groupValues.getOrNull(1)?.toIntOrNull()?.coerceIn(8000, 48000) ?: 24000
+    }
+
     fun parseServerMessage(rawJson: String): List<LiveServerEvent> {
         val events = mutableListOf<LiveServerEvent>()
         val root = JSONObject(rawJson)
@@ -102,7 +111,13 @@ object GeminiLiveProtocol {
                     if (b64.isNotEmpty() && mimeType.startsWith("audio/")) {
                         val decoded = b64.decodeBase64()?.toByteArray()
                         if (decoded != null && decoded.isNotEmpty()) {
-                            events.add(LiveServerEvent.AudioChunk(decoded, mimeType))
+                            events.add(
+                                LiveServerEvent.AudioChunk(
+                                    pcmBytes = decoded,
+                                    mimeType = mimeType,
+                                    sampleRateHz = parsePcmSampleRate(mimeType)
+                                )
+                            )
                         }
                     }
                 }
