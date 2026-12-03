@@ -1,7 +1,7 @@
 package com.uacompanion.riko
 
-import okio.ByteString
 import okio.ByteString.Companion.decodeBase64
+import okio.ByteString.Companion.toByteString
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -45,7 +45,7 @@ object GeminiLiveProtocol {
     }
 
     fun buildAudioChunkJson(pcmBytes: ByteArray, length: Int = pcmBytes.size): String {
-        val b64 = ByteString.of(pcmBytes, 0, length).base64()
+        val b64 = pcmBytes.toByteString(0, length).base64()
         val audio = JSONObject()
             .put("data", b64)
             .put("mimeType", "audio/pcm;rate=16000")
