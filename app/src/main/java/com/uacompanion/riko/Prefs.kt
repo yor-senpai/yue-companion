@@ -52,6 +52,36 @@ class Prefs(context: Context) {
         get() = prefs.getString(KEY_LATEST_BENCHMARK, "") ?: ""
         set(value) = prefs.edit().putString(KEY_LATEST_BENCHMARK, value).apply()
 
+    // Firebase runtime configuration (when google-services.json isn't baked at compile time)
+    var firebaseConfigJson: String
+        get() = prefs.getString(KEY_FIREBASE_CONFIG_JSON, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_FIREBASE_CONFIG_JSON, value).apply()
+
+    var firebaseWebClientId: String
+        get() = prefs.getString(KEY_FIREBASE_WEB_CLIENT_ID, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_FIREBASE_WEB_CLIENT_ID, value.trim()).apply()
+
+    // SAF local memory folder URI (like AntiGem memory files)
+    var localMemoryFolderUri: String
+        get() = prefs.getString(KEY_LOCAL_MEMORY_FOLDER_URI, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_LOCAL_MEMORY_FOLDER_URI, value).apply()
+
+    var localMemoryFolderLabel: String
+        get() = prefs.getString(KEY_LOCAL_MEMORY_FOLDER_LABEL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_LOCAL_MEMORY_FOLDER_LABEL, value).apply()
+
+    var memoryJsonCache: String
+        get() = prefs.getString(KEY_MEMORY_JSON_CACHE, "[]") ?: "[]"
+        set(value) = prefs.edit().putString(KEY_MEMORY_JSON_CACHE, value).apply()
+
+    var memorySetupDismissed: Boolean
+        get() = prefs.getBoolean(KEY_MEMORY_SETUP_DISMISSED, false)
+        set(value) = prefs.edit().putBoolean(KEY_MEMORY_SETUP_DISMISSED, value).apply()
+
+    var lastCloudSyncStatus: String
+        get() = prefs.getString(KEY_LAST_CLOUD_SYNC, "Not synced yet") ?: "Not synced yet"
+        set(value) = prefs.edit().putString(KEY_LAST_CLOUD_SYNC, value).apply()
+
     fun getCrashReports(): String {
         return prefs.getString(KEY_CRASH_REPORTS, "")?.ifBlank { "None recorded" } ?: "None recorded"
     }
@@ -115,6 +145,13 @@ class Prefs(context: Context) {
         private const val KEY_BASELINE_BENCHMARK = "baseline_benchmark"
         private const val KEY_LATEST_BENCHMARK = "latest_benchmark"
         private const val KEY_CRASH_REPORTS = "crash_reports"
+        private const val KEY_FIREBASE_CONFIG_JSON = "firebase_config_json"
+        private const val KEY_FIREBASE_WEB_CLIENT_ID = "firebase_web_client_id"
+        private const val KEY_LOCAL_MEMORY_FOLDER_URI = "local_memory_folder_uri"
+        private const val KEY_LOCAL_MEMORY_FOLDER_LABEL = "local_memory_folder_label"
+        private const val KEY_MEMORY_JSON_CACHE = "memory_json_cache"
+        private const val KEY_MEMORY_SETUP_DISMISSED = "memory_setup_dismissed"
+        private const val KEY_LAST_CLOUD_SYNC = "last_cloud_sync_status"
 
         const val DEFAULT_MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
         const val DEFAULT_VOICE = "Aoede"

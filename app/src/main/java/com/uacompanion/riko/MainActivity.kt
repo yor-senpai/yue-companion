@@ -3,6 +3,7 @@ package com.uacompanion.riko
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ComponentCallbacks2
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
@@ -10,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.text.InputType
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -31,9 +33,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
 import androidx.webkit.WebViewAssetLoader
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.uacompanion.riko.databinding.ActivityMainBinding
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
@@ -44,8 +52,11 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: Prefs
+    private lateinit var memoryRepository: MemoryRepository
     private lateinit var liveClient: GeminiLiveClient
     private lateinit var audioEngine: AudioEngine
+
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private var isMicActive = false
     private var isTranscriptVisible = true
@@ -149,6 +160,16 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             if (uri != null) importCustomVrm(uri)
         }
 
+    private val folderPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+            if (uri != null) onMemoryFolderSelected(uri)
+        }
+
+    private val googleServicesPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) importGoogleServicesConfig(uri)
+        }
+
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -157,6 +178,14 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
 
         prefs = Prefs(this)
         installCrashRecorder()
+        FirebaseBackend.ensureInitialized(this, prefs)
+
+        memoryRepository = MemoryRepository(this, prefs)
+        if (FirebaseBackend.currentUser(this, prefs) != null) {
+            memoryRepository.syncWithCloudAndFolder {
+                runOnUiThread { settingsRefreshHook?.invoke() }
+            }
+        }
 
         currentResScale = prefs.vrmQuality.resolutionScale
         liveClient = GeminiLiveClient(this)
@@ -183,6 +212,8 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
 
         if (prefs.apiKey.isBlank()) {
             showSettingsDialog(firstRun = true)
+        } else if (!memoryRepository.isMemoryConfigured() && !prefs.memorySetupDismissed) {
+            mainHandler.postDelayed({ showMemorySetupDialog() }, 600L)
         }
     }
 
@@ -223,6 +254,277 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             "window.yueViewer && window.yueViewer.setSystemPressure(${cap.thermalSeverity}, ${cap.isLowMemory});",
             null
         )
+    }
+
+    private fun onMemoryFolderSelected(uri: Uri) {
+        try {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            contentResolver.takePersistableUriPermission(uri, flags)
+            val label = DocumentFile.fromTreeUri(this, uri)?.name ?: uri.lastPathSegment ?: "Selected Folder"
+            prefs.localMemoryFolderUri = uri.toString()
+            prefs.localMemoryFolderLabel = label
+            prefs.memorySetupDismissed = true
+            memoryRepository.syncWithCloudAndFolder { status ->
+                runOnUiThread {
+                    settingsRefreshHook?.invoke()
+                    Toast.makeText(this, "Yue memory folder: $label ($status)", Toast.LENGTH_LONG).show()
+                }
+            }
+            settingsRefreshHook?.invoke()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not access selected folder: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importGoogleServicesConfig(uri: Uri) {
+        try {
+            val rawJson = contentResolver.openInputStream(uri)?.use {
+                it.bufferedReader().readText()
+            } ?: throw IllegalStateException("Unable to read selected JSON file")
+
+            val parsed = FirebaseBackend.parseGoogleServicesJson(rawJson, packageName)
+                ?: throw IllegalStateException("Invalid google-services.json format")
+
+            prefs.firebaseConfigJson = rawJson
+            if (parsed.webClientId.isNotBlank()) {
+                prefs.firebaseWebClientId = parsed.webClientId
+            }
+
+            val ok = FirebaseBackend.ensureInitialized(this, prefs)
+            settingsRefreshHook?.invoke()
+            if (ok) {
+                Toast.makeText(
+                    this,
+                    "Linked Firebase project: ${parsed.projectId}",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                Toast.makeText(this, "Firebase init failed for ${parsed.projectId}", Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Firebase config error: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showMemorySetupDialog() {
+        val firebaseReady = FirebaseBackend.isConfigured(this, prefs)
+        val folderMsg = if (memoryRepository.isLocalFolderConfigured()) {
+            "Local Folder: ${prefs.localMemoryFolderLabel}"
+        } else {
+            "Local Folder: Not selected"
+        }
+        val msg = buildString {
+            appendLine("Set up where Yue stores your name, how you work, and long-term memories:")
+            appendLine()
+            appendLine("1. Google / Firebase Account — syncs Brain & account storage to Firestore.")
+            appendLine("2. Local Memory Folder (like AntiGem) — writes readable yue_memory.md & yue_conversations.md files to a folder you choose.")
+            appendLine()
+            append("Current: Firebase ${if (firebaseReady) "Linked" else "Not linked"} • $folderMsg")
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Setup Yue's Brain & Memory")
+            .setMessage(msg)
+            .setPositiveButton("Select Memory Folder") { _, _ ->
+                folderPickerLauncher.launch(null)
+            }
+            .setNeutralButton(if (firebaseReady) "Google Sign-In" else "Link google-services.json") { _, _ ->
+                if (firebaseReady) {
+                    launchGoogleSignInFlow()
+                } else {
+                    googleServicesPickerLauncher.launch(arrayOf("application/json", "*/*"))
+                }
+            }
+            .setNegativeButton("Later") { _, _ ->
+                prefs.memorySetupDismissed = true
+            }
+        builder.show()
+    }
+
+    private fun launchGoogleSignInFlow() {
+        if (!FirebaseBackend.isConfigured(this, prefs)) {
+            AlertDialog.Builder(this)
+                .setTitle("Link Firebase First")
+                .setMessage(
+                    "To use Google Sign-In & Cloud Firestore storage, select your Firebase google-services.json file (with Google auth & Android SHA-1 enabled)."
+                )
+                .setPositiveButton("Pick google-services.json") { _, _ ->
+                    googleServicesPickerLauncher.launch(arrayOf("application/json", "*/*"))
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+
+        Toast.makeText(this, "Opening Google Sign-In…", Toast.LENGTH_SHORT).show()
+        uiScope.launch {
+            val result = FirebaseBackend.signInWithGoogle(this@MainActivity, prefs)
+            if (result.isSuccess) {
+                val user = result.getOrNull()
+                val label = user?.displayName?.ifBlank { user.email } ?: "Account"
+                if (!user?.displayName.isNullOrBlank()) {
+                    memoryRepository.addOrUpdate("identity", "User's name is ${user?.displayName}", "google_auth")
+                }
+                memoryRepository.syncWithCloudAndFolder {
+                    runOnUiThread { settingsRefreshHook?.invoke() }
+                }
+                Toast.makeText(this@MainActivity, "Signed in as $label", Toast.LENGTH_LONG).show()
+                settingsRefreshHook?.invoke()
+            } else {
+                val err = result.exceptionOrNull()?.message ?: "Sign-in cancelled"
+                Toast.makeText(this@MainActivity, "Google Sign-In: $err", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun showEmailAuthDialog() {
+        if (!FirebaseBackend.isConfigured(this, prefs)) {
+            Toast.makeText(
+                this,
+                "Link google-services.json first to use Firebase Email Auth",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+        val etName = EditText(this).apply {
+            hint = "Your Name (for Sign Up)"
+        }
+        val etEmail = EditText(this).apply {
+            hint = "Email address"
+            inputType = InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        val etPass = EditText(this).apply {
+            hint = "Password (6+ chars)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        container.addView(etName)
+        container.addView(etEmail)
+        container.addView(etPass)
+
+        AlertDialog.Builder(this)
+            .setTitle("Yue Account (Firebase Auth)")
+            .setView(container)
+            .setPositiveButton("Sign In") { _, _ ->
+                val email = etEmail.text.toString()
+                val pass = etPass.text.toString()
+                if (email.isBlank() || pass.length < 6) {
+                    Toast.makeText(this, "Enter valid email and 6+ char password", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                uiScope.launch {
+                    val res = FirebaseBackend.signInWithEmail(this@MainActivity, prefs, email, pass)
+                    if (res.isSuccess) {
+                        memoryRepository.syncWithCloudAndFolder {
+                            runOnUiThread { settingsRefreshHook?.invoke() }
+                        }
+                        Toast.makeText(this@MainActivity, "Signed in to Yue Cloud", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Login failed: ${res.exceptionOrNull()?.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+            .setNeutralButton("Create Account") { _, _ ->
+                val name = etName.text.toString()
+                val email = etEmail.text.toString()
+                val pass = etPass.text.toString()
+                if (email.isBlank() || pass.length < 6) {
+                    Toast.makeText(this, "Enter valid email and 6+ char password", Toast.LENGTH_SHORT).show()
+                    return@setNeutralButton
+                }
+                uiScope.launch {
+                    val res = FirebaseBackend.signUpWithEmail(this@MainActivity, prefs, email, pass, name)
+                    if (res.isSuccess) {
+                        if (name.isNotBlank()) {
+                            memoryRepository.addOrUpdate("identity", "User's name is ${name.trim()}", "signup")
+                        }
+                        memoryRepository.syncWithCloudAndFolder {
+                            runOnUiThread { settingsRefreshHook?.invoke() }
+                        }
+                        Toast.makeText(this@MainActivity, "Account created & linked!", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Sign up failed: ${res.exceptionOrNull()?.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showMemoryBrainDialog() {
+        val list = memoryRepository.getAll()
+        val body = if (list.isEmpty()) {
+            "No saved memories yet.\n\nTalk to Yue (\"My name is ...\", \"I work on Android apps...\", \"Remember that ...\") or tap + Add Memory below."
+        } else {
+            list.joinToString("\n\n") { m ->
+                "[${m.category.uppercase(Locale.US)}] (${m.source})\n${m.content}"
+            }
+        }
+
+        val tv = TextView(this).apply {
+            text = body
+            setPadding(48, 28, 48, 20)
+            textSize = 13f
+            setTextIsSelectable(true)
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(tv) }
+
+        AlertDialog.Builder(this)
+            .setTitle("Yue Brain (${list.size} Memories)")
+            .setView(scroll)
+            .setPositiveButton("+ Add Memory") { _, _ -> showAddManualMemoryDialog() }
+            .setNeutralButton("Clear All") { _, _ ->
+                memoryRepository.clearAll()
+                settingsRefreshHook?.invoke()
+                Toast.makeText(this, "Cleared Yue brain memories", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showAddManualMemoryDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+        val spCat = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("identity", "work", "preference", "fact")
+            )
+        }
+        val etFact = EditText(this).apply {
+            hint = "e.g. My name is Rohan / I build Android VRM apps"
+        }
+        box.addView(spCat)
+        box.addView(etFact)
+
+        AlertDialog.Builder(this)
+            .setTitle("Teach Yue Something")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val txt = etFact.text.toString().trim()
+                if (txt.isNotEmpty()) {
+                    memoryRepository.addOrUpdate(spCat.selectedItem.toString(), txt, "manual")
+                    settingsRefreshHook?.invoke()
+                    Toast.makeText(this, "Saved to Yue brain!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -584,7 +886,8 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         isConnecting = true
         setStatus(getString(R.string.status_connecting), R.color.accent_purple)
         audioEngine.startPlayback()
-        liveClient.connect(key, prefs.model, prefs.voice, prefs.systemPrompt)
+        val enrichedPrompt = memoryRepository.buildEnrichedSystemPrompt(prefs.systemPrompt)
+        liveClient.connect(key, prefs.model, prefs.voice, enrichedPrompt)
         settingsRefreshHook?.invoke()
     }
 
@@ -607,6 +910,10 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         }
         binding.inputMessage.setText("")
         appendLine("You: $text")
+        val autoSaved = memoryRepository.ingestUserUtterance(text, "text")
+        if (autoSaved.isNotEmpty()) {
+            appendLine("[Brain saved: ${autoSaved.joinToString { it.content }}]")
+        }
         if (!liveClient.isReady) {
             connectLiveIfReady(startMic = false)
             binding.root.postDelayed({ liveClient.sendTextMessage(text) }, 900L)
@@ -719,6 +1026,21 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
     private fun showSettingsDialog(firstRun: Boolean) {
         val view = layoutInflater.inflate(R.layout.dialog_settings, null)
 
+        // Section 0: Google Account, Firebase & Yue Brain
+        val tvAccountStatus = view.findViewById<TextView>(R.id.tvAccountStatus)
+        val tvFirebaseStatus = view.findViewById<TextView>(R.id.tvFirebaseStatus)
+        val tvMemoryFolderStatus = view.findViewById<TextView>(R.id.tvMemoryFolderStatus)
+        val tvMemoryStats = view.findViewById<TextView>(R.id.tvMemoryStats)
+        val btnGoogleSignIn = view.findViewById<Button>(R.id.btnGoogleSignIn)
+        val btnEmailAuth = view.findViewById<Button>(R.id.btnEmailAuth)
+        val btnImportGoogleServices = view.findViewById<Button>(R.id.btnImportGoogleServices)
+        val btnSelectMemoryFolder = view.findViewById<Button>(R.id.btnSelectMemoryFolder)
+        val btnViewMemories = view.findViewById<Button>(R.id.btnViewMemories)
+        val btnSyncMemoryNow = view.findViewById<Button>(R.id.btnSyncMemoryNow)
+        val btnBackupVrmCloud = view.findViewById<Button>(R.id.btnBackupVrmCloud)
+        val btnSignOut = view.findViewById<Button>(R.id.btnSignOut)
+        val tvSigningSha1 = view.findViewById<TextView>(R.id.tvSigningSha1)
+
         // Section 1: AI & Gemini
         val etApiKey = view.findViewById<EditText>(R.id.etApiKey)
         val spModel = view.findViewById<Spinner>(R.id.spModel)
@@ -774,6 +1096,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         spVoice.setSelection(Prefs.SUPPORTED_VOICES.indexOf(prefs.voice).coerceAtLeast(0))
 
         var selectedQuality = prefs.vrmQuality
+        val signingSha1 = FirebaseBackend.getAppSigningSha1(this)
 
         fun renderQualityCards() {
             cardAuto.setBackgroundResource(
@@ -795,6 +1118,30 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         }
 
         fun refreshAllSettingsReadouts() {
+            val user = FirebaseBackend.currentUser(this, prefs)
+            val fbLinked = FirebaseBackend.isConfigured(this, prefs)
+            val folderOk = memoryRepository.isLocalFolderConfigured()
+
+            tvAccountStatus.text = if (user != null) {
+                "Account: ${user.displayName ?: "Signed In"} (${user.email ?: user.uid.take(8)})"
+            } else {
+                "Account: Not signed in (Offline / Local mode)"
+            }
+            tvFirebaseStatus.text = if (fbLinked) {
+                "Firebase Backend: Connected • Auth + Firestore + Storage ready"
+            } else {
+                "Firebase Backend: Not linked (Tap Link google-services.json)"
+            }
+            tvMemoryFolderStatus.text = if (folderOk) {
+                "Local Folder (AntiGem style): ${prefs.localMemoryFolderLabel} (yue_memory.md)"
+            } else {
+                "Local Folder: Not selected"
+            }
+            tvMemoryStats.text =
+                "Brain Memories: ${memoryRepository.count()} saved • ${prefs.lastCloudSyncStatus}"
+            tvSigningSha1.text = "APK Signing SHA-1: $signingSha1"
+            btnSignOut.visibility = if (user != null) View.VISIBLE else View.GONE
+
             val cap = DeviceCapability.inspect(this, maxWebGlTextureSize, gpuRendererName)
             val diag = audioEngine.getDiagnostics()
             val activeModelLabel =
@@ -853,6 +1200,46 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                 appendLine("Interrupt/Turns : Interrupts=${diag.playbackInterruptions} | Turns=${diag.turnCompletions} | TrackErr=${diag.audioTrackErrors}")
                 append("Crash/GL Logs   :\n${prefs.getCrashReports()}")
             }
+        }
+
+        btnGoogleSignIn.setOnClickListener { launchGoogleSignInFlow() }
+        btnEmailAuth.setOnClickListener { showEmailAuthDialog() }
+        btnImportGoogleServices.setOnClickListener {
+            googleServicesPickerLauncher.launch(arrayOf("application/json", "*/*"))
+        }
+        btnSelectMemoryFolder.setOnClickListener { folderPickerLauncher.launch(null) }
+        btnViewMemories.setOnClickListener { showMemoryBrainDialog() }
+        btnSyncMemoryNow.setOnClickListener {
+            memoryRepository.syncWithCloudAndFolder { status ->
+                runOnUiThread {
+                    refreshAllSettingsReadouts()
+                    Toast.makeText(this, "Synced: $status", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        btnBackupVrmCloud.setOnClickListener {
+            if (!customVrmFile.exists()) {
+                Toast.makeText(this, "Import a custom .vrm first to back it up", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            uiScope.launch {
+                val res = FirebaseBackend.backupFileToStorage(
+                    this@MainActivity,
+                    prefs,
+                    customVrmFile,
+                    prefs.customVrmName.ifBlank { "custom_avatar.vrm" }
+                )
+                if (res.isSuccess) {
+                    Toast.makeText(this@MainActivity, "Backed up VRM to Firebase Storage!", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this@MainActivity, "Backup failed: ${res.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        btnSignOut.setOnClickListener {
+            FirebaseBackend.signOut(this, prefs)
+            refreshAllSettingsReadouts()
+            Toast.makeText(this, "Signed out", Toast.LENGTH_SHORT).show()
         }
 
         fun selectQualityWithWarning(target: VrmQuality) {
@@ -948,7 +1335,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         settingsRefreshHook = { refreshAllSettingsReadouts() }
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle(if (firstRun) "Setup Gemini Live for Yue" else "Yue • Companion & Performance")
+            .setTitle(if (firstRun) "Setup Gemini Live & Brain for Yue" else "Yue • Account, Brain & Performance")
             .setView(view)
             .setPositiveButton("Save & Connect") { _, _ ->
                 prefs.apiKey = etApiKey.text.toString()
@@ -963,6 +1350,9 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
 
                 if (prefs.apiKey.isNotBlank()) {
                     connectLiveIfReady(startMic = false)
+                }
+                if (firstRun && !memoryRepository.isMemoryConfigured() && !prefs.memorySetupDismissed) {
+                    mainHandler.postDelayed({ showMemorySetupDialog() }, 300L)
                 }
             }
             .setNegativeButton("Close") { _, _ ->
@@ -1087,12 +1477,49 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
     override fun onOutputTranscript(text: String) {
         runOnUiThread {
             if (currentUserTurn.isNotEmpty()) {
-                appendLine("You: ${currentUserTurn.toString().trim()}")
+                val userUtterance = currentUserTurn.toString().trim()
+                appendLine("You: $userUtterance")
+                val saved = memoryRepository.ingestUserUtterance(userUtterance, "voice")
+                if (saved.isNotEmpty()) {
+                    appendLine("[Brain saved: ${saved.joinToString { it.content }}]")
+                }
                 currentUserTurn.clear()
             }
             currentYueTurn.append(text)
             renderTranscript()
         }
+    }
+
+    override fun onToolCall(callId: String, name: String, args: JSONObject) {
+        val resultMsg = when (name) {
+            "save_memory" -> {
+                val fact = args.optString("fact", "").trim()
+                val cat = args.optString("category", "fact")
+                if (fact.isNotBlank()) {
+                    val saved = memoryRepository.addOrUpdate(cat, fact, "voice_tool")
+                    runOnUiThread {
+                        appendLine("[Brain saved (${saved.category}): ${saved.content}]")
+                        settingsRefreshHook?.invoke()
+                    }
+                    "Memory saved: ${saved.content}"
+                } else {
+                    "Ignored empty memory fact"
+                }
+            }
+
+            "forget_memory" -> {
+                val query = args.optString("query", "").trim()
+                val removed = memoryRepository.forgetMatching(query)
+                runOnUiThread {
+                    if (removed > 0) appendLine("[Brain removed $removed memory entry(s)]")
+                    settingsRefreshHook?.invoke()
+                }
+                "Removed $removed memory entries"
+            }
+
+            else -> "Unknown tool"
+        }
+        liveClient.sendToolResponse(callId, name, resultMsg)
     }
 
     override fun onInterrupted() {
@@ -1110,13 +1537,22 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
     override fun onTurnComplete() {
         audioEngine.markTurnComplete()
         runOnUiThread {
-            if (currentUserTurn.isNotEmpty()) {
-                appendLine("You: ${currentUserTurn.toString().trim()}")
+            val userText = currentUserTurn.toString().trim()
+            val yueText = currentYueTurn.toString().trim()
+            if (userText.isNotEmpty()) {
+                appendLine("You: $userText")
+                val saved = memoryRepository.ingestUserUtterance(userText, "voice")
+                if (saved.isNotEmpty()) {
+                    appendLine("[Brain saved: ${saved.joinToString { it.content }}]")
+                }
                 currentUserTurn.clear()
             }
-            if (currentYueTurn.isNotEmpty()) {
-                appendLine("Yue: ${currentYueTurn.toString().trim()}")
+            if (yueText.isNotEmpty()) {
+                appendLine("Yue: $yueText")
                 currentYueTurn.clear()
+            }
+            if (userText.isNotEmpty() || yueText.isNotEmpty()) {
+                memoryRepository.logConversationTurn(userText, yueText)
             }
             renderTranscript()
             refreshStatusUi()
@@ -1176,6 +1612,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
     override fun onDestroy() {
         settingsRefreshHook = null
         mainHandler.removeCallbacksAndMessages(null)
+        uiScope.cancel()
         audioEngine.release()
         liveClient.disconnect()
         binding.webView.destroy()

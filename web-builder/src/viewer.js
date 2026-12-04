@@ -443,10 +443,11 @@ function initSceneAndRenderer() {
     powerPreference: initialDeviceTier === 'LOW' ? 'low-power' : 'default',
     stencil: false,
     depth: true,
-    precision: profile.precision,
+    precision: 'highp',
     preserveDrawingBuffer: false,
   });
 
+  renderer.setClearColor(0x141320, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setPixelRatio(getEffectivePixelRatio(profile));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -582,30 +583,27 @@ function applyTierSettingsToSceneAndAvatar() {
   }
 
   if (currentVrm) {
-    const toggledMats = new Set();
     currentVrm.scene.traverse((obj) => {
       if (!obj.isMesh) return;
 
-      if (obj.userData.isOutlineMesh) {
-        obj.visible = profile.enableOutlines;
+      // Pure outline-only mesh vs multi-material mesh [MainMaterial, OutlineMaterial]
+      if (obj.userData.isPureOutlineMesh) {
+        obj.visible = Boolean(profile.enableOutlines);
         obj.castShadow = false;
         return;
       }
 
+      obj.visible = true;
       obj.castShadow = Boolean(profile.enableShadows && obj.userData.castShadowEligible);
       obj.receiveShadow = false;
 
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
-        if (!mat || toggledMats.has(mat)) continue;
-        toggledMats.add(mat);
-        if (mat.userData.__origNormalMap) {
-          const wantNormal = Boolean(profile.enableNormalMaps);
-          const hasNormal = mat.normalMap !== null;
-          if (wantNormal !== hasNormal) {
-            mat.normalMap = wantNormal ? mat.userData.__origNormalMap : null;
-            mat.needsUpdate = true;
-          }
+        if (!mat) continue;
+        if (mat.isOutline === true) {
+          mat.visible = Boolean(profile.enableOutlines);
+        } else {
+          mat.visible = true;
         }
       }
     });
@@ -676,7 +674,6 @@ function optimizeTextureOnLoad(tex, maxDim, useMipmaps) {
 
 function prepareAndOptimizeVrm(vrm) {
   const safeCap = getInitialLoadTextureCap();
-  const profile = qualityController.getActiveProfile();
   const useMipmaps = initialDeviceTier !== 'LOW' && !initialLowMem;
   const seenTex = new Set();
 
@@ -692,33 +689,21 @@ function prepareAndOptimizeVrm(vrm) {
   vrm.scene.traverse((obj) => {
     if (!obj.isMesh) return;
 
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    const isOutline = mats.some((m) => m && m.isOutline === true);
-    obj.userData.isOutlineMesh = isOutline;
+    // Prevent false frustum culling on dynamic skinned / morphed VRM meshes
+    obj.frustumCulled = false;
+
+    const isArr = Array.isArray(obj.material);
+    const mats = isArr ? obj.material : [obj.material];
+    const isPureOutline = !isArr && mats[0] && mats[0].isOutline === true;
+    obj.userData.isPureOutlineMesh = isPureOutline;
 
     const meshName = String(obj.name || '');
     const hasTransparentMat = mats.some((m) => m && m.transparent === true);
     obj.userData.castShadowEligible =
-      !isOutline && !hasTransparentMat && !meshName.toLowerCase().includes('hair');
+      !isPureOutline && !hasTransparentMat && !meshName.toLowerCase().includes('hair');
 
     for (const mat of mats) {
       if (!mat) continue;
-      if (!mat.userData) mat.userData = {};
-
-      if (mat.normalMap) {
-        if (initialDeviceTier === 'LOW' || initialLowMem) {
-          mat.normalMap.dispose();
-          mat.normalMap = null;
-          mat.needsUpdate = true;
-        } else {
-          mat.userData.__origNormalMap = mat.normalMap;
-          if (!profile.enableNormalMaps) {
-            mat.normalMap = null;
-            mat.needsUpdate = true;
-          }
-        }
-      }
-
       for (const key of Object.keys(mat)) {
         const val = mat[key];
         if (val && typeof val === 'object' && val.isTexture && !seenTex.has(val)) {
@@ -726,17 +711,17 @@ function prepareAndOptimizeVrm(vrm) {
           optimizeTextureOnLoad(val, safeCap, useMipmaps);
         }
       }
-      if (mat.userData.__origNormalMap && !seenTex.has(mat.userData.__origNormalMap)) {
-        seenTex.add(mat.userData.__origNormalMap);
-        optimizeTextureOnLoad(mat.userData.__origNormalMap, Math.min(safeCap, 1024), useMipmaps);
-      }
     }
   });
 }
 
 function frameAvatar(vrm) {
-  const head = vrm.humanoid?.getNormalizedBoneNode('head');
-  const headY = head ? head.getWorldPosition(new THREE.Vector3()).y : 1.4;
+  vrm.humanoid?.update?.();
+  vrm.scene.updateMatrixWorld(true);
+  const head =
+    vrm.humanoid?.getNormalizedBoneNode('head') || vrm.humanoid?.getRawBoneNode('head');
+  const rawHeadY = head ? head.getWorldPosition(new THREE.Vector3()).y : 1.4;
+  const headY = Number.isFinite(rawHeadY) && rawHeadY > 0.35 ? Math.min(2.4, rawHeadY) : 1.4;
   defaultCamPos.set(0, headY * 0.93, headY * 1.42);
   defaultTarget.set(0, headY * 0.87, 0);
   camera.position.copy(defaultCamPos);

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Yue</string>
-    <string name="status_disconnected">Offline • Tap Mic or Connect</string>
-    <string name="status_connecting">Connecting to Gemini Live…</string>
-    <string name="status_ready">Live • Mic Listening</string>
-    <string name="status_muted">Connected • Mic Muted</string>
-    <string name="status_speaking">Yue is speaking…</string>
+    <string name="status_disconnected">Offline • Tap Mic</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_ready">Live • Listening</string>
+    <string name="status_muted">Online • Muted</string>
+    <string name="status_speaking">Yue speaking…</string>
     <string name="hint_message">Message Yue…</string>
     <string name="default_system_prompt">You are Yue, an AI companion. Your name is Yue. If someone asks your name, always answer that your name is Yue. Never introduce yourself as UA or Riko. Your identity and personality belong to Yue.</string>
 </resources>

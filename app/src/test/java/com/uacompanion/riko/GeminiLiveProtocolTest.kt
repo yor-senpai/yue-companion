@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,7 +19,7 @@ class GeminiLiveProtocolTest {
     }
 
     @Test
-    fun buildSetupJson_containsGeminiLiveAudioConfig() {
+    fun buildSetupJson_containsGeminiLiveAudioAndMemoryTools() {
         val raw = GeminiLiveProtocol.buildSetupJson(
             model = "gemini-2.5-flash-native-audio-preview-12-2025",
             voiceName = "Aoede",
@@ -38,6 +39,13 @@ class GeminiLiveProtocolTest {
         assertEquals("Aoede", voice)
         assertTrue(setup.has("inputAudioTranscription"))
         assertTrue(setup.has("outputAudioTranscription"))
+        assertTrue(setup.has("tools"))
+        val fnName = setup.getJSONArray("tools")
+            .getJSONObject(0)
+            .getJSONArray("functionDeclarations")
+            .getJSONObject(0)
+            .getString("name")
+        assertEquals("save_memory", fnName)
     }
 
     @Test
@@ -50,7 +58,7 @@ class GeminiLiveProtocolTest {
     }
 
     @Test
-    fun parseServerMessage_extractsAudioTranscriptSampleRateAndFlags() {
+    fun parseServerMessage_extractsAudioTranscriptSampleRateToolCallAndFlags() {
         val msg = """
             {
               "serverContent": {
@@ -74,6 +82,27 @@ class GeminiLiveProtocolTest {
         assertArrayEquals(byteArrayOf(0x01, 0x02, 0x03, 0x04), audio.pcmBytes)
         assertEquals(24000, audio.sampleRateHz)
         assertTrue(events.any { it is LiveServerEvent.TurnComplete })
+
+        val toolMsg = """
+            {
+              "toolCall": {
+                "functionCalls": [
+                  {"id": "call_99", "name": "save_memory", "args": {"category": "identity", "fact": "User's name is Alex"}}
+                ]
+              }
+            }
+        """.trimIndent()
+        val toolEvents = GeminiLiveProtocol.parseServerMessage(toolMsg)
+        val tc = toolEvents.filterIsInstance<LiveServerEvent.ToolCall>().first()
+        assertEquals("call_99", tc.callId)
+        assertEquals("save_memory", tc.name)
+        assertEquals("User's name is Alex", tc.args.getString("fact"))
+
+        val respJson = JSONObject(GeminiLiveProtocol.buildToolResponseJson("call_99", "save_memory", "Saved"))
+        assertEquals(
+            "call_99",
+            respJson.getJSONObject("toolResponse").getJSONArray("functionResponses").getJSONObject(0).getString("id")
+        )
     }
 
     @Test
@@ -105,7 +134,6 @@ class GeminiLiveProtocolTest {
         assertTrue(queue.enqueue(byteArrayOf(1, 2, 3, 4), 24000))
         assertTrue(queue.enqueue(byteArrayOf(5, 6, 7, 8), 24000))
 
-        // Unblock consumer after 40ms so 3rd chunk succeeds without dropping chunk 1
         Thread {
             Thread.sleep(40)
             queue.take(10)
@@ -149,11 +177,60 @@ class GeminiLiveProtocolTest {
     }
 
     @Test
+    fun memoryBrainHelper_extractsAndRoundTripsMarkdown() {
+        val extracted = MemoryBrainHelper.extractCandidatesFromUtterance(
+            "My name is Rohit and I work as an Android developer. Remember that I prefer concise replies."
+        )
+        assertTrue(extracted.any { it.first == "identity" && it.second.contains("Rohit") })
+        assertTrue(extracted.any { it.first == "work" && it.second.contains("Android developer") })
+        assertTrue(extracted.any { it.second.contains("concise replies") })
+
+        val entries = extracted.mapIndexed { idx, (cat, text) ->
+            MemoryEntry(id = "mem$idx", category = cat, content = text, source = "voice")
+        }
+        val md = MemoryBrainHelper.toMarkdown(entries, "Rohit (test@example.com)")
+        val reparsed = MemoryBrainHelper.parseMarkdown(md)
+        assertEquals(entries.size, reparsed.size)
+        assertTrue(reparsed.any { it.content.contains("Rohit") })
+    }
+
+    @Test
+    fun parseGoogleServicesJson_extractsFirebaseAndWebClientId() {
+        val sampleJson = """
+            {
+              "project_info": {
+                "project_id": "yue-test-123",
+                "storage_bucket": "yue-test-123.firebasestorage.app"
+              },
+              "client": [
+                {
+                  "client_info": {
+                    "mobilesdk_app_id": "1:123456:android:abcdef",
+                    "android_client_info": {"package_name": "com.uacompanion.riko"}
+                  },
+                  "oauth_client": [
+                    {"client_id": "123456-web.apps.googleusercontent.com", "client_type": 3}
+                  ],
+                  "api_key": [{"current_key": "AIzaSampleKey"}]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = FirebaseBackend.parseGoogleServicesJson(sampleJson)
+        assertNotNull(parsed)
+        assertEquals("yue-test-123", parsed?.projectId)
+        assertEquals("1:123456:android:abcdef", parsed?.applicationId)
+        assertEquals("AIzaSampleKey", parsed?.apiKey)
+        assertEquals("123456-web.apps.googleusercontent.com", parsed?.webClientId)
+    }
+
+    @Test
     fun computePcm16Rms_handlesSilenceAndLoudSignal() {
         val silence = ByteArray(16)
         assertEquals(0f, AudioEngine.computePcm16Rms(silence), 0.0001f)
 
-        val loud = byteArrayOf(0x00, 0x40, 0x00, 0x40) // 16384 in little-endian
+        val loud = byteArrayOf(0x00, 0x40, 0x00, 0x40)
         assertTrue(AudioEngine.computePcm16Rms(loud) > 0.5f)
     }
 }

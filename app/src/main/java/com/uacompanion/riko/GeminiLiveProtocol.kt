@@ -13,6 +13,7 @@ sealed class LiveServerEvent {
     data class InputTranscript(val text: String) : LiveServerEvent()
     data class OutputTranscript(val text: String) : LiveServerEvent()
     data class ModelText(val text: String) : LiveServerEvent()
+    data class ToolCall(val callId: String, val name: String, val args: JSONObject) : LiveServerEvent()
     data object Interrupted : LiveServerEvent()
     data object TurnComplete : LiveServerEvent()
 }
@@ -25,7 +26,12 @@ object GeminiLiveProtocol {
         return "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
     }
 
-    fun buildSetupJson(model: String, voiceName: String, systemPrompt: String): String {
+    fun buildSetupJson(
+        model: String,
+        voiceName: String,
+        systemPrompt: String,
+        enableMemoryTools: Boolean = true
+    ): String {
         val normalizedModel = if (model.startsWith("models/")) model else "models/$model"
         val prebuiltVoice = JSONObject().put("voiceName", voiceName)
         val voiceConfig = JSONObject().put("prebuiltVoiceConfig", prebuiltVoice)
@@ -43,6 +49,59 @@ object GeminiLiveProtocol {
         if (systemPrompt.isNotBlank()) {
             val parts = JSONArray().put(JSONObject().put("text", systemPrompt.trim()))
             setup.put("systemInstruction", JSONObject().put("parts", parts))
+        }
+
+        if (enableMemoryTools) {
+            val saveMemTool = JSONObject()
+                .put("name", "save_memory")
+                .put(
+                    "description",
+                    "Save a persistent personal memory about the user such as their name, how they work, workflow, tools, preferences, or important facts they share."
+                )
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put(
+                                    "category",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("description", "One of: identity, work, preference, fact")
+                                )
+                                .put(
+                                    "fact",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("description", "Clear concise fact to remember about the user")
+                                )
+                        )
+                        .put("required", JSONArray().put("fact"))
+                )
+
+            val forgetMemTool = JSONObject()
+                .put("name", "forget_memory")
+                .put("description", "Remove outdated memories matching a keyword when the user asks to forget something.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject().put(
+                                "query",
+                                JSONObject()
+                                    .put("type", "STRING")
+                                    .put("description", "Keyword to search and remove from memory")
+                            )
+                        )
+                        .put("required", JSONArray().put("query"))
+                )
+
+            val decls = JSONArray().put(saveMemTool).put(forgetMemTool)
+            setup.put("tools", JSONArray().put(JSONObject().put("functionDeclarations", decls)))
         }
 
         return JSONObject().put("setup", setup).toString()
@@ -73,6 +132,15 @@ object GeminiLiveProtocol {
         return JSONObject().put("clientContent", clientContent).toString()
     }
 
+    fun buildToolResponseJson(callId: String, name: String, resultMessage: String): String {
+        val fnResp = JSONObject()
+            .put("id", callId)
+            .put("name", name)
+            .put("response", JSONObject().put("result", resultMessage))
+        val toolResp = JSONObject().put("functionResponses", JSONArray().put(fnResp))
+        return JSONObject().put("toolResponse", toolResp).toString()
+    }
+
     fun parsePcmSampleRate(mimeType: String): Int {
         val match = RATE_REGEX.find(mimeType) ?: return 24000
         return match.groupValues.getOrNull(1)?.toIntOrNull()?.coerceIn(8000, 48000) ?: 24000
@@ -84,6 +152,18 @@ object GeminiLiveProtocol {
 
         if (root.has("setupComplete")) {
             events.add(LiveServerEvent.SetupComplete)
+        }
+
+        root.optJSONObject("toolCall")?.optJSONArray("functionCalls")?.let { calls ->
+            for (i in 0 until calls.length()) {
+                val fc = calls.optJSONObject(i) ?: continue
+                val id = fc.optString("id", "")
+                val name = fc.optString("name", "")
+                val args = fc.optJSONObject("args") ?: JSONObject()
+                if (name.isNotBlank()) {
+                    events.add(LiveServerEvent.ToolCall(callId = id, name = name, args = args))
+                }
+            }
         }
 
         val serverContent = root.optJSONObject("serverContent") ?: return events

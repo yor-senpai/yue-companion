@@ -6,6 +6,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 class GeminiLiveClient(
@@ -16,6 +17,7 @@ class GeminiLiveClient(
         fun onAudioReceived(pcmBytes: ByteArray, sampleRateHz: Int)
         fun onInputTranscript(text: String)
         fun onOutputTranscript(text: String)
+        fun onToolCall(callId: String, name: String, args: JSONObject)
         fun onInterrupted()
         fun onTurnComplete()
         fun onError(message: String)
@@ -86,6 +88,8 @@ class GeminiLiveClient(
                     is LiveServerEvent.InputTranscript -> listener.onInputTranscript(event.text)
                     is LiveServerEvent.OutputTranscript -> listener.onOutputTranscript(event.text)
                     is LiveServerEvent.ModelText -> listener.onOutputTranscript(event.text)
+                    is LiveServerEvent.ToolCall ->
+                        listener.onToolCall(event.callId, event.name, event.args)
                     is LiveServerEvent.Interrupted -> listener.onInterrupted()
                     is LiveServerEvent.TurnComplete -> listener.onTurnComplete()
                 }
@@ -108,6 +112,11 @@ class GeminiLiveClient(
     fun sendTextMessage(text: String) {
         if (!isReady || text.isBlank()) return
         webSocket?.send(GeminiLiveProtocol.buildTextTurnJson(text.trim()))
+    }
+
+    fun sendToolResponse(callId: String, name: String, resultMessage: String) {
+        if (webSocket == null) return
+        webSocket?.send(GeminiLiveProtocol.buildToolResponseJson(callId, name, resultMessage))
     }
 
     fun disconnect() {

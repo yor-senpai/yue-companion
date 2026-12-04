@@ -30,6 +30,7 @@ jobs:
       - name: Decode persistent CI release keystore
         env:
           YUE_KEYSTORE_B64: ${{ secrets.YUE_KEYSTORE_B64 }}
+          FIREBASE_GOOGLE_SERVICES_B64: ${{ secrets.FIREBASE_GOOGLE_SERVICES_B64 }}
         run: |
           if [ -n "$YUE_KEYSTORE_B64" ]; then
             echo "$YUE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/yue-release.p12"
@@ -37,6 +38,10 @@ jobs:
             echo "Loaded persistent CI release keystore."
           else
             echo "No persistent keystore configured; falling back to debug keystore."
+          fi
+          if [ -n "$FIREBASE_GOOGLE_SERVICES_B64" ]; then
+            echo "$FIREBASE_GOOGLE_SERVICES_B64" | base64 -d > app/google-services.json
+            echo "Loaded app/google-services.json from CI secret."
           fi
 
       - name: Run unit tests
@@ -68,17 +73,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Yue ${{ env.RELEASE_TAG }} (Persistent Signing + Performance Update)
+          name: Yue ${{ env.RELEASE_TAG }} (Visible VRM + Firebase + Brain Memory)
           body: |
-            **Yue ${{ env.RELEASE_TAG }}** Android VRM AI Companion powered by **Gemini Live**.
+            **Yue ${{ env.RELEASE_TAG }}** Android VRM AI Companion powered by **Gemini Live** + **Firebase** + **Personal Brain Memory**.
 
-            ### Signing & Update Fix
-            - Versioned APK asset (`${{ env.APK_NAME }}`, `versionCode 3`) to prevent Download filename collisions
-            - Persistent CI release signing keystore so all future versions update cleanly in-place (if upgrading from an older random debug-key build, uninstall the old app once first)
-
-            ### Yue 2.0 Highlights
-            - Complete **Yue** identity (`Yue` app name, `"Your name is Yue"`, `"Yue:"` transcripts)
-            - VRM pipeline optimizations (`VRMUtils.combineMorphs`, MToon outline tiering, core-only shadows, `alpha: false` backdrop, stepped spring-bones)
-            - `AdaptiveQualityController` (`AUTOMATIC` default, `LOW` 30fps / `MEDIUM` 45fps / `HIGH` 60fps) + thermal/RAM guard
-            - Diagnostic Dashboard & 8-second live Benchmark
+            ### Fixes & New Features
+            - **Fixed 3D Avatar Invisible Bug on ULTRALOW/LOW/MEDIUM**: fixed multi-material `[MainMaterial, OutlineMaterial]` visibility culling so Yue's body, outfit, face skin, and hair render cleanly on every quality level
+            - **Fixed Clipped Status Pill UI**: shortened live status pill labels (`Offline • Tap Mic`, `Live • Listening`, `Online • Muted`, `Yue speaking…`)
+            - **Firebase Backend + Google Sign-In & Email Auth**: link `google-services.json` in-app (or at CI build) for Google Sign-In/Sign-Up, Cloud Firestore user memory sync, and Firebase Storage backup
+            - **Yue Brain Memory + SAF Folder Setup (like AntiGem)**: automatically learns & stores your name, how you work, preferences, and facts during voice/text conversations; syncs to Firestore + user-selected folder (`yue_memory.md`, `yue_conversations.md`), with guided setup prompt when unconfigured
           files: ${{ env.APK_NAME }}
