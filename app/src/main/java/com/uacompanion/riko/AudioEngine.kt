@@ -216,7 +216,7 @@ class AudioEngine(
                     onMouthLevel(computePcm16Rms(packet.bytes))
                 }
             }
-        }, "ua-audio-play").apply { start() }
+        }, "yue-audio-play").apply { start() }
     }
 
     private fun ensureAudioTrack(sampleRateHz: Int): AudioTrack? {
@@ -436,7 +436,7 @@ class AudioEngine(
                     onMicChunk(frame, read)
                 }
             }
-        }, "ua-audio-rec").apply { start() }
+        }, "yue-audio-rec").apply { start() }
 
         return true
     }

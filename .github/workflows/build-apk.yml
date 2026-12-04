@@ -47,15 +47,15 @@ jobs:
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0
-          name: Yue Companion v2.0.0 (UA Gemini Live APK)
+          tag_name: v2.1.0
+          name: Yue 2.0 (Performance Optimized + Yue Identity)
           body: |
-            **Yue** Android VRM AI Companion (**UA** persona) powered by **Gemini Live** bidirectional audio.
+            **Yue 2.0** Android VRM AI Companion powered by **Gemini Live** bidirectional audio.
 
-            ### Highlights
-            - App name **Yue** with permanent **UA** AI identity
-            - Fixed Gemini Live audio truncation with backpressure-aware FIFO buffering & full `AudioTrack.write()` loop
-            - Validated persistent Custom `.vrm` import + visible Reset to Default UA Model
-            - Manual **HIGH / MEDIUM (default) / LOW** VRM quality profiles with real resolution scaling, texture downscaling, shadow/lighting control, and device RAM capability detection
-            - Organized 6-section Settings & live Audio/WebGL Diagnostics
+            ### Yue 2.0 Optimization Highlights
+            - Full **Yue** identity across UI, transcripts (`Yue:`), speaking status & Gemini system prompt
+            - Eliminated `HIGH`-quality OOM/context-loss crashes: single `WebGLRenderer`, safe texture resolution caps, no double-VRM reload on quality switch
+            - **VRM pipeline optimization**: `VRMUtils.combineMorphs` (399 -> ~18 expression morphs), MToon outline tiering, core-only shadows, `alpha: false` WebGL backdrop, and decoupled spring-bone step rate
+            - **AdaptiveQualityController**: `AUTOMATIC` (default), `LOW` (30 FPS), `MEDIUM` (45 FPS), `HIGH` (60 FPS) with anti-oscillation hysteresis, thermal monitoring & RAM guard
+            - **Diagnostic Dashboard & 8s Benchmark**: live FPS, Avg FPS, 1% low, frame time, draw calls, triangles, RAM, thermal status, crash/WebGL logs & before/after comparison
           files: yue-companion.apk

@@ -5,12 +5,16 @@ import android.annotation.SuppressLint
 import android.content.ComponentCallbacks2
 import android.content.res.ColorStateList
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -30,9 +34,11 @@ import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.uacompanion.riko.databinding.ActivityMainBinding
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
 
@@ -47,16 +53,60 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
     private var isConnecting = false
     private val transcriptBuffer = StringBuilder()
     private val currentUserTurn = StringBuilder()
-    private val currentUaTurn = StringBuilder()
+    private val currentYueTurn = StringBuilder()
 
     private val customVrmFile: File by lazy { File(filesDir, "custom_avatar.vrm") }
     private val pendingVrmFile: File by lazy { File(filesDir, "pending_avatar.vrm") }
 
-    @Volatile
-    private var currentFps: Int = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val isActivityPaused = AtomicBoolean(false)
+    private val mouthDispatchPending = AtomicBoolean(false)
 
     @Volatile
-    private var currentResScale: Float = VrmQuality.MEDIUM.resolutionScale
+    private var pendingMouthLevel: Float = 0f
+
+    // Live rendering telemetry
+    @Volatile
+    private var liveFps: Int = 0
+
+    @Volatile
+    private var avgFps: Int = 0
+
+    @Volatile
+    private var onePercentLowFps: Int = 0
+
+    @Volatile
+    private var avgFrameMs: Float = 0f
+
+    @Volatile
+    private var avgWorkMs: Float = 0f
+
+    @Volatile
+    private var animUpdateMs: Float = 0f
+
+    @Volatile
+    private var renderCallMs: Float = 0f
+
+    @Volatile
+    private var drawCalls: Int = 0
+
+    @Volatile
+    private var triangleCount: Int = 0
+
+    @Volatile
+    private var gpuGeometries: Int = 0
+
+    @Volatile
+    private var gpuTextures: Int = 0
+
+    @Volatile
+    private var activeAdaptiveTier: String = "MEDIUM"
+
+    @Volatile
+    private var adaptationReason: String = "Steady"
+
+    @Volatile
+    private var currentResScale: Float = VrmQuality.AUTOMATIC.resolutionScale
 
     @Volatile
     private var modelLoadingStatus: String = "Loading…"
@@ -67,8 +117,19 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
     @Volatile
     private var gpuRendererName: String = "Android WebGL"
 
-    // Live Settings dialog view callbacks when open
+    @Volatile
+    private var isBenchmarkRunning: Boolean = false
+
     private var settingsRefreshHook: (() -> Unit)? = null
+
+    private val pressureMonitorRunnable = object : Runnable {
+        override fun run() {
+            if (!isActivityPaused.get()) {
+                pushSystemPressureToViewer()
+                mainHandler.postDelayed(this, 3000L)
+            }
+        }
+    }
 
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -77,7 +138,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             } else {
                 Toast.makeText(
                     this,
-                    "Microphone permission is needed to talk to UA",
+                    "Microphone permission is needed to talk to Yue",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -95,26 +156,22 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         setContentView(binding.root)
 
         prefs = Prefs(this)
+        installCrashRecorder()
+
         currentResScale = prefs.vrmQuality.resolutionScale
         liveClient = GeminiLiveClient(this)
         audioEngine = AudioEngine(
             onMicChunk = { bytes, len -> liveClient.sendAudioChunk(bytes, len) },
-            onMouthLevel = { level ->
-                runOnUiThread {
-                    val formatted = String.format(Locale.US, "%.4f", level)
-                    binding.webView.evaluateJavascript(
-                        "window.uaViewer && window.uaViewer.setMouthLevel($formatted);",
-                        null
-                    )
-                }
-            },
+            onMouthLevel = { level -> dispatchMouthLevelCoalesced(level) },
             onSpeakingChanged = { speaking ->
-                runOnUiThread {
+                mainHandler.post {
                     isSpeaking = speaking
-                    binding.webView.evaluateJavascript(
-                        "window.uaViewer && window.uaViewer.setSpeaking($speaking);",
-                        null
-                    )
+                    if (!isActivityPaused.get()) {
+                        binding.webView.evaluateJavascript(
+                            "window.yueViewer && window.yueViewer.setSpeaking($speaking);",
+                            null
+                        )
+                    }
                     refreshStatusUi()
                 }
             }
@@ -127,6 +184,45 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         if (prefs.apiKey.isBlank()) {
             showSettingsDialog(firstRun = true)
         }
+    }
+
+    private fun installCrashRecorder() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                prefs.recordCrashReport(
+                    "Android/${thread.name}",
+                    throwable.message ?: throwable.javaClass.simpleName
+                )
+            } catch (_: Exception) {
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
+
+    private fun dispatchMouthLevelCoalesced(level: Float) {
+        pendingMouthLevel = level
+        if (isActivityPaused.get()) return
+        if (mouthDispatchPending.compareAndSet(false, true)) {
+            mainHandler.post {
+                mouthDispatchPending.set(false)
+                if (!isActivityPaused.get()) {
+                    val formatted = String.format(Locale.US, "%.4f", pendingMouthLevel)
+                    binding.webView.evaluateJavascript(
+                        "window.yueViewer && window.yueViewer.setMouthLevel($formatted);",
+                        null
+                    )
+                }
+            }
+        }
+    }
+
+    private fun pushSystemPressureToViewer() {
+        val cap = DeviceCapability.inspect(this, maxWebGlTextureSize, gpuRendererName)
+        binding.webView.evaluateJavascript(
+            "window.yueViewer && window.yueViewer.setSystemPressure(${cap.thermalSeverity}, ${cap.isLowMemory});",
+            null
+        )
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -212,12 +308,57 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                 }
 
                 @JavascriptInterface
-                fun onRendererStats(fps: Int, scale: Float, quality: String) {
+                fun onRendererTelemetry(rawJson: String) {
                     runOnUiThread {
-                        currentFps = fps
-                        currentResScale = scale
-                        refreshHudMeta()
-                        settingsRefreshHook?.invoke()
+                        try {
+                            val obj = JSONObject(rawJson)
+                            liveFps = obj.optInt("liveFps", liveFps)
+                            avgFps = obj.optInt("avgFps", avgFps)
+                            onePercentLowFps = obj.optInt("onePercentLowFps", onePercentLowFps)
+                            avgFrameMs = obj.optDouble("avgFrameMs", 0.0).toFloat()
+                            avgWorkMs = obj.optDouble("avgWorkMs", 0.0).toFloat()
+                            animUpdateMs = obj.optDouble("animMs", 0.0).toFloat()
+                            renderCallMs = obj.optDouble("renderMs", 0.0).toFloat()
+                            currentResScale = obj.optDouble("pixelRatio", currentResScale.toDouble()).toFloat()
+                            drawCalls = obj.optInt("drawCalls", drawCalls)
+                            triangleCount = obj.optInt("triangles", triangleCount)
+                            gpuGeometries = obj.optInt("geometries", gpuGeometries)
+                            gpuTextures = obj.optInt("textures", gpuTextures)
+                            activeAdaptiveTier = obj.optString("activeTier", activeAdaptiveTier)
+                            adaptationReason = obj.optString("reason", adaptationReason)
+                            refreshHudMeta()
+                            settingsRefreshHook?.invoke()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+
+                @JavascriptInterface
+                fun onBenchmarkComplete(rawJson: String) {
+                    runOnUiThread {
+                        isBenchmarkRunning = false
+                        try {
+                            val obj = JSONObject(rawJson)
+                            val summary = buildString {
+                                append("Mode=${obj.optString("mode")}")
+                                append(" (${obj.optString("startTier")}->${obj.optString("endTier")}) | ")
+                                append("Avg=${obj.optInt("avgFps")} FPS, 1%Low=${obj.optInt("onePercentLowFps")} FPS | ")
+                                append("Frame=${obj.optDouble("avgFrameMs")}ms (Work=${obj.optDouble("avgWorkMs")}ms) | ")
+                                append("Draws=${obj.optInt("drawCalls")}, Tris=${obj.optInt("triangles")}, DPR=${obj.optDouble("pixelRatio")}x")
+                            }
+                            if (prefs.baselineBenchmark.isBlank()) {
+                                prefs.baselineBenchmark = summary
+                            }
+                            prefs.latestBenchmark = summary
+                            settingsRefreshHook?.invoke()
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Benchmark: Avg ${obj.optInt("avgFps")} FPS (1% low ${obj.optInt("onePercentLowFps")})",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } catch (_: Exception) {
+                            settingsRefreshHook?.invoke()
+                        }
                     }
                 }
 
@@ -226,6 +367,14 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                     runOnUiThread {
                         maxWebGlTextureSize = maxTexSize
                         gpuRendererName = gpuRenderer
+                        settingsRefreshHook?.invoke()
+                    }
+                }
+
+                @JavascriptInterface
+                fun onCrashReport(source: String, msg: String) {
+                    prefs.recordCrashReport(source, msg)
+                    runOnUiThread {
                         settingsRefreshHook?.invoke()
                     }
                 }
@@ -238,8 +387,34 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                 ): WebResourceResponse? {
                     return assetLoader.shouldInterceptRequest(request.url)
                 }
+
+                @SuppressLint("NewApi")
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?
+                ): Boolean {
+                    val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        detail?.didCrash() == true
+                    } else {
+                        true
+                    }
+                    prefs.recordCrashReport("WebViewRenderer", "RenderProcessGone (didCrash=$crashed)")
+                    modelLoadingStatus = "Renderer Crashed"
+                    runOnUiThread {
+                        refreshHudMeta()
+                        settingsRefreshHook?.invoke()
+                        Toast.makeText(
+                            this@MainActivity,
+                            "WebView 3D renderer terminated (low RAM or GPU crash)",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    return true
+                }
             }
 
+            val cap = DeviceCapability.inspect(this@MainActivity)
+            val enableAa = if (cap.tier == CapabilityTier.HIGH && !cap.isLowMemory && cap.availableRamMb >= 1800L) "1" else "0"
             val qualityParam = Uri.encode(prefs.vrmQuality.name)
             val useSavedCustom = prefs.useCustomVrm && customVrmFile.exists()
             val avatarUrl = if (useSavedCustom) {
@@ -256,7 +431,11 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                 "https://appassets.androidplatform.net/assets/web/index.html" +
                     "?quality=$qualityParam" +
                     "&avatar=${Uri.encode(avatarUrl)}" +
-                    "&avatarName=${Uri.encode(avatarName)}"
+                    "&avatarName=${Uri.encode(avatarName)}" +
+                    "&deviceTier=${Uri.encode(cap.tier.name)}" +
+                    "&lowMem=${if (cap.isLowMemory) "1" else "0"}" +
+                    "&thermal=${cap.thermalSeverity}" +
+                    "&aa=$enableAa"
             )
         }
     }
@@ -267,7 +446,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
 
         binding.btnResetCamera.setOnClickListener {
             binding.webView.evaluateJavascript(
-                "window.uaViewer && window.uaViewer.resetCamera();",
+                "window.yueViewer && window.yueViewer.resetCamera();",
                 null
             )
         }
@@ -494,10 +673,10 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
 
             val url =
                 "https://appassets.androidplatform.net/custom/pending_avatar.vrm?t=${System.currentTimeMillis()}"
-            val safeNameJs = org.json.JSONObject.quote(displayName)
-            val safeUrlJs = org.json.JSONObject.quote(url)
+            val safeNameJs = JSONObject.quote(displayName)
+            val safeUrlJs = JSONObject.quote(url)
             binding.webView.evaluateJavascript(
-                "window.uaViewer && window.uaViewer.loadAvatar($safeUrlJs, $safeNameJs);",
+                "window.yueViewer && window.yueViewer.loadAvatar($safeUrlJs, $safeNameJs);",
                 null
             )
         } catch (e: Exception) {
@@ -513,24 +692,24 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         if (pendingVrmFile.exists()) pendingVrmFile.delete()
         if (customVrmFile.exists()) customVrmFile.delete()
         prefs.resetAvatarToDefault()
-        modelLoadingStatus = "Loading default UA model…"
+        modelLoadingStatus = "Loading default Yue model…"
         refreshHudMeta()
         settingsRefreshHook?.invoke()
 
-        val safeNameJs = org.json.JSONObject.quote(Prefs.DEFAULT_AVATAR_LABEL)
+        val safeNameJs = JSONObject.quote(Prefs.DEFAULT_AVATAR_LABEL)
         binding.webView.evaluateJavascript(
-            "window.uaViewer && window.uaViewer.loadAvatar('./sample_avatar.vrm', $safeNameJs);",
+            "window.yueViewer && window.yueViewer.loadAvatar('./sample_avatar.vrm', $safeNameJs);",
             null
         )
-        Toast.makeText(this, "Restored default UA VRM model", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Restored default Yue VRM model", Toast.LENGTH_SHORT).show()
     }
 
     private fun applyQualitySelection(quality: VrmQuality) {
         prefs.vrmQuality = quality
         currentResScale = quality.resolutionScale
-        val safeQualityJs = org.json.JSONObject.quote(quality.name)
+        val safeQualityJs = JSONObject.quote(quality.name)
         binding.webView.evaluateJavascript(
-            "window.uaViewer && window.uaViewer.applyQuality($safeQualityJs);",
+            "window.yueViewer && window.yueViewer.applyQuality($safeQualityJs);",
             null
         )
         refreshHudMeta()
@@ -557,20 +736,24 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         val btnImportVrmSettings = view.findViewById<Button>(R.id.btnImportVrmSettings)
         val btnResetDefaultVrm = view.findViewById<Button>(R.id.btnResetDefaultVrm)
 
-        // Section 4: Avatar Quality
+        // Section 4: Adaptive Avatar Quality
+        val cardAuto = view.findViewById<LinearLayout>(R.id.cardQualityAuto)
         val cardHigh = view.findViewById<LinearLayout>(R.id.cardQualityHigh)
         val cardMedium = view.findViewById<LinearLayout>(R.id.cardQualityMedium)
         val cardLow = view.findViewById<LinearLayout>(R.id.cardQualityLow)
         val tvQualitySummary = view.findViewById<TextView>(R.id.tvQualitySummary)
         val btnApplyQuality = view.findViewById<Button>(R.id.btnApplyQuality)
 
-        // Section 5: Performance
+        // Section 5: Performance & Benchmark
         val tvPerfInfo = view.findViewById<TextView>(R.id.tvPerfInfo)
+        val btnRunBenchmark = view.findViewById<Button>(R.id.btnRunBenchmark)
         val btnTrimMemory = view.findViewById<Button>(R.id.btnTrimMemory)
+        val tvBenchmarkResult = view.findViewById<TextView>(R.id.tvBenchmarkResult)
 
-        // Section 6: Diagnostics
+        // Section 6: Diagnostic Dashboard & Crash Log
         val tvDiagnostics = view.findViewById<TextView>(R.id.tvDiagnostics)
         val btnRefreshDiagnostics = view.findViewById<Button>(R.id.btnRefreshDiagnostics)
+        val btnClearCrashes = view.findViewById<Button>(R.id.btnClearCrashes)
 
         etApiKey.setText(prefs.apiKey)
         etPrompt.setText(prefs.systemPrompt)
@@ -593,6 +776,10 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         var selectedQuality = prefs.vrmQuality
 
         fun renderQualityCards() {
+            cardAuto.setBackgroundResource(
+                if (selectedQuality == VrmQuality.AUTOMATIC) R.drawable.bg_quality_card_selected
+                else R.drawable.bg_quality_card
+            )
             cardHigh.setBackgroundResource(
                 if (selectedQuality == VrmQuality.HIGH) R.drawable.bg_quality_card_selected
                 else R.drawable.bg_quality_card
@@ -622,18 +809,32 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                     "Playback: ${if (diag.isPlaying) "Speaking" else "Idle"} (${diag.outputSampleRateHz} Hz PCM)"
 
             tvQualitySummary.text = buildString {
-                appendLine("Selected: ${selectedQuality.title} (Active: ${prefs.vrmQuality.title})")
-                appendLine("Device RAM Class: ${cap.memoryClassMb} MB (${cap.tier.label})")
-                appendLine("Resolution Scale: ${String.format(Locale.US, "%.2fx", currentResScale)}")
-                appendLine("Current FPS: ${if (currentFps > 0) "$currentFps fps" else "Measuring…"}")
-                append("Model Status: $modelLoadingStatus")
+                appendLine("Mode Selected  : ${selectedQuality.title} (Active Mode: ${prefs.vrmQuality.title})")
+                appendLine("Adaptive Tier  : $activeAdaptiveTier ($adaptationReason)")
+                appendLine("Device Tier    : ${cap.tier.label} (Class ${cap.memoryClassMb} MB)")
+                append("FPS Telemetry  : Live ${liveFps} | Avg ${avgFps} | 1%Low ${onePercentLowFps}")
             }
 
             tvPerfInfo.text = buildString {
-                appendLine("Total RAM: ${cap.totalRamMb} MB • Available RAM: ${cap.availableRamMb} MB")
-                appendLine("Low Memory Flag: ${cap.isLowMemory} • CPU Cores: ${cap.cpuCores}")
-                appendLine("GPU: ${cap.gpuRenderer} • Max Tex: ${cap.maxWebGlTextureSize}px")
-                append("Profile Caps: Max ${selectedQuality.maxFps} fps • Shadows: ${selectedQuality.shadowLabel} • Textures: ${selectedQuality.textureLabel}")
+                appendLine("FPS (Live/Avg/1%Low): $liveFps / $avgFps / $onePercentLowFps fps")
+                appendLine("Frame Time (Interval/Work): ${String.format(Locale.US, "%.1f", avgFrameMs)}ms / ${String.format(Locale.US, "%.1f", avgWorkMs)}ms")
+                appendLine("Anim / Render Pass : ${String.format(Locale.US, "%.2f", animUpdateMs)}ms / ${String.format(Locale.US, "%.2f", renderCallMs)}ms")
+                appendLine("Render Pixel Ratio : ${String.format(Locale.US, "%.2fx", currentResScale)} ($activeAdaptiveTier)")
+                appendLine("Draw Calls / Tris  : $drawCalls draws / $triangleCount tris (Geos:$gpuGeometries Tex:$gpuTextures)")
+                appendLine("System / App RAM   : Avail ${cap.availableRamMb}/${cap.totalRamMb} MB • App Heap ${cap.appRamMb} MB")
+                appendLine("Thermal Status     : ${cap.thermalLabel} (Level ${cap.thermalSeverity})")
+                append("GPU / Max Texture  : ${cap.gpuRenderer} (${cap.maxWebGlTextureSize}px)")
+            }
+
+            btnRunBenchmark.isEnabled = !isBenchmarkRunning
+            btnRunBenchmark.text = if (isBenchmarkRunning) "Running 8s Test…" else "Run Benchmark (8s)"
+
+            val latestBench = prefs.latestBenchmark.ifBlank { "Tap Run Benchmark (8s) for live device measurement." }
+            val priorBench = prefs.baselineBenchmark.ifBlank { "None yet" }
+            tvBenchmarkResult.text = buildString {
+                appendLine("Pre-Opt Reported   : LOW 12-15fps | MED 6-8fps | HIGH 0-1fps crash")
+                appendLine("First Saved Run    : $priorBench")
+                append("Latest Benchmark   : $latestBench")
             }
 
             val geminiState = when {
@@ -643,17 +844,14 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             }
 
             tvDiagnostics.text = buildString {
-                appendLine("Gemini Live     : $geminiState")
+                appendLine("Gemini Live     : $geminiState (Network off render thread)")
                 appendLine("Microphone      : ${if (diag.isRecording) "Recording" else "Idle"} (${diag.inputSampleRateHz}Hz PCM)")
                 appendLine("Audio Playback  : ${if (diag.isPlaying) "Playing" else "Idle"} (${diag.outputSampleRateHz}Hz PCM)")
                 appendLine("Active VRM      : $activeModelLabel ($modelLoadingStatus)")
-                appendLine("Quality Profile : ${prefs.vrmQuality.title} (${String.format(Locale.US, "%.2fx", currentResScale)}, ${currentFps}fps)")
-                appendLine("Chunks Received : ${diag.chunksReceived} (${diag.bytesReceived} B)")
-                appendLine("Queue Depth     : ${diag.queueDepth} chunks (${diag.queuedBytes} B)")
-                appendLine("Queue Overflows : ${diag.queueOverflows}")
-                appendLine("Bytes Written   : ${diag.bytesWritten} B (Partial: ${diag.partialWrites})")
-                appendLine("Interruptions   : ${diag.playbackInterruptions} • Turns: ${diag.turnCompletions}")
-                append("AudioTrack Errs : ${diag.audioTrackErrors}")
+                appendLine("Chunks / Queued : ${diag.chunksReceived} rx (${diag.bytesReceived} B) | Q=${diag.queueDepth} (${diag.queuedBytes} B)")
+                appendLine("Overflows/Write : Overflows=${diag.queueOverflows} | Written=${diag.bytesWritten} B (Partial=${diag.partialWrites})")
+                appendLine("Interrupt/Turns : Interrupts=${diag.playbackInterruptions} | Turns=${diag.turnCompletions} | TrackErr=${diag.audioTrackErrors}")
+                append("Crash/GL Logs   :\n${prefs.getCrashReports()}")
             }
         }
 
@@ -662,18 +860,17 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                 val cap = DeviceCapability.inspect(this, maxWebGlTextureSize, gpuRendererName)
                 if (DeviceCapability.shouldWarnForHigh(cap)) {
                     AlertDialog.Builder(this)
-                        .setTitle("High Quality Memory Warning")
+                        .setTitle("High Quality Adaptive Notice")
                         .setMessage(
                             "Your device currently reports ${cap.availableRamMb} MB available RAM " +
-                                "(${cap.tier.label}). Running HIGH quality may cause lag or WebGL memory loss.\n\n" +
-                                "MEDIUM is safer for smooth voice and VRM animation."
+                                "(${cap.tier.label}). Yue's AdaptiveQualityController will cap heavy shaders/textures automatically to prevent crashes, or you can use AUTOMATIC / MEDIUM."
                         )
-                        .setPositiveButton("Use MEDIUM (Safer)") { _, _ ->
-                            selectedQuality = VrmQuality.MEDIUM
+                        .setPositiveButton("Use AUTOMATIC (Safe)") { _, _ ->
+                            selectedQuality = VrmQuality.AUTOMATIC
                             renderQualityCards()
                             refreshAllSettingsReadouts()
                         }
-                        .setNegativeButton("Keep HIGH Anyway") { _, _ ->
+                        .setNegativeButton("Prefer HIGH") { _, _ ->
                             selectedQuality = VrmQuality.HIGH
                             renderQualityCards()
                             refreshAllSettingsReadouts()
@@ -687,6 +884,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             refreshAllSettingsReadouts()
         }
 
+        cardAuto.setOnClickListener { selectQualityWithWarning(VrmQuality.AUTOMATIC) }
         cardHigh.setOnClickListener { selectQualityWithWarning(VrmQuality.HIGH) }
         cardMedium.setOnClickListener { selectQualityWithWarning(VrmQuality.MEDIUM) }
         cardLow.setOnClickListener { selectQualityWithWarning(VrmQuality.LOW) }
@@ -696,9 +894,20 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             refreshAllSettingsReadouts()
             Toast.makeText(
                 this,
-                "Applied ${selectedQuality.title} avatar quality",
+                "Applied ${selectedQuality.title} mode",
                 Toast.LENGTH_SHORT
             ).show()
+        }
+
+        btnRunBenchmark.setOnClickListener {
+            if (!isBenchmarkRunning) {
+                isBenchmarkRunning = true
+                refreshAllSettingsReadouts()
+                binding.webView.evaluateJavascript(
+                    "window.yueViewer && window.yueViewer.startBenchmark();",
+                    null
+                )
+            }
         }
 
         btnImportVrmSettings.setOnClickListener {
@@ -713,17 +922,23 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         btnResetPrompt.setOnClickListener {
             prefs.resetSystemPromptToDefault()
             etPrompt.setText(Prefs.DEFAULT_SYSTEM_PROMPT)
-            Toast.makeText(this, "Restored default UA identity prompt", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Restored default Yue identity prompt", Toast.LENGTH_SHORT).show()
         }
 
         btnTrimMemory.setOnClickListener {
             transcriptBuffer.clear()
             currentUserTurn.clear()
-            currentUaTurn.clear()
+            currentYueTurn.clear()
             renderTranscript()
+            binding.webView.freeMemory()
             System.gc()
             refreshAllSettingsReadouts()
-            Toast.makeText(this, "Cleared transcript buffer", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Trimmed memory & transcript cache", Toast.LENGTH_SHORT).show()
+        }
+
+        btnClearCrashes.setOnClickListener {
+            prefs.clearCrashReports()
+            refreshAllSettingsReadouts()
         }
 
         btnRefreshDiagnostics.setOnClickListener { refreshAllSettingsReadouts() }
@@ -733,7 +948,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         settingsRefreshHook = { refreshAllSettingsReadouts() }
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle(if (firstRun) "Setup Gemini Live for UA" else "Yue • UA Settings")
+            .setTitle(if (firstRun) "Setup Gemini Live for Yue" else "Yue • Companion & Performance")
             .setView(view)
             .setPositiveButton("Save & Connect") { _, _ ->
                 prefs.apiKey = etApiKey.text.toString()
@@ -766,9 +981,9 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
     private fun refreshHudMeta() {
         val activeModel =
             if (prefs.useCustomVrm && customVrmFile.exists()) prefs.customVrmName
-            else "UA Default"
-        val fpsPart = if (currentFps > 0) "${currentFps}fps" else modelLoadingStatus
-        binding.hudMetaText.text = "$activeModel • ${prefs.vrmQuality.title} • $fpsPart"
+            else "Yue"
+        val fpsPart = if (liveFps > 0) "${liveFps}fps (1%:${onePercentLowFps})" else modelLoadingStatus
+        binding.hudMetaText.text = "$activeModel • $activeAdaptiveTier • $fpsPart"
     }
 
     private fun refreshStatusUi() {
@@ -830,13 +1045,13 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                 if (isNotEmpty()) append('\n')
                 append("You: ").append(currentUserTurn)
             }
-            if (currentUaTurn.isNotEmpty()) {
+            if (currentYueTurn.isNotEmpty()) {
                 if (isNotEmpty()) append('\n')
-                append("UA: ").append(currentUaTurn)
+                append("Yue: ").append(currentYueTurn)
             }
         }
         binding.transcriptText.text = display.ifBlank {
-            "Tap the Mic button to talk with UA, or type below."
+            "Tap the Mic button to talk with Yue, or type below."
         }
         binding.transcriptScroll.post {
             binding.transcriptScroll.fullScroll(View.FOCUS_DOWN)
@@ -875,7 +1090,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                 appendLine("You: ${currentUserTurn.toString().trim()}")
                 currentUserTurn.clear()
             }
-            currentUaTurn.append(text)
+            currentYueTurn.append(text)
             renderTranscript()
         }
     }
@@ -883,9 +1098,9 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
     override fun onInterrupted() {
         audioEngine.interruptPlayback()
         runOnUiThread {
-            if (currentUaTurn.isNotEmpty()) {
-                appendLine("UA: ${currentUaTurn.toString().trim()} [interrupted]")
-                currentUaTurn.clear()
+            if (currentYueTurn.isNotEmpty()) {
+                appendLine("Yue: ${currentYueTurn.toString().trim()} [interrupted]")
+                currentYueTurn.clear()
             }
             renderTranscript()
             refreshStatusUi()
@@ -899,9 +1114,9 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                 appendLine("You: ${currentUserTurn.toString().trim()}")
                 currentUserTurn.clear()
             }
-            if (currentUaTurn.isNotEmpty()) {
-                appendLine("UA: ${currentUaTurn.toString().trim()}")
-                currentUaTurn.clear()
+            if (currentYueTurn.isNotEmpty()) {
+                appendLine("Yue: ${currentYueTurn.toString().trim()}")
+                currentYueTurn.clear()
             }
             renderTranscript()
             refreshStatusUi()
@@ -931,12 +1146,18 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
 
     override fun onPause() {
         super.onPause()
+        isActivityPaused.set(true)
+        mainHandler.removeCallbacks(pressureMonitorRunnable)
+        binding.webView.evaluateJavascript("window.yueViewer && window.yueViewer.setPaused(true);", null)
         binding.webView.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        isActivityPaused.set(false)
         binding.webView.onResume()
+        binding.webView.evaluateJavascript("window.yueViewer && window.yueViewer.setPaused(false);", null)
+        mainHandler.postDelayed(pressureMonitorRunnable, 1500L)
     }
 
     override fun onTrimMemory(level: Int) {
@@ -945,11 +1166,16 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             if (transcriptBuffer.length > 1500) {
                 transcriptBuffer.delete(0, transcriptBuffer.length - 1000)
             }
+            binding.webView.evaluateJavascript(
+                "window.yueViewer && window.yueViewer.setSystemPressure(3, true);",
+                null
+            )
         }
     }
 
     override fun onDestroy() {
         settingsRefreshHook = null
+        mainHandler.removeCallbacksAndMessages(null)
         audioEngine.release()
         liveClient.disconnect()
         binding.webView.destroy()

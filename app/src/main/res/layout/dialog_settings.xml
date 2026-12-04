@@ -52,7 +52,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="UA System Prompt (Identity &amp; Personality)"
+            android:text="Yue System Prompt (Identity &amp; Personality)"
             android:textColor="@color/text_primary"
             android:textSize="12sp" />
 
@@ -72,7 +72,7 @@
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Reset Default UA Prompt" />
+            android:text="Reset Default Yue Prompt" />
 
         <View
             android:layout_width="match_parent"
@@ -93,7 +93,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="UA Voice (Gemini Native Audio)"
+            android:text="Yue Voice (Gemini Native Audio)"
             android:textColor="@color/text_primary"
             android:textSize="12sp" />
 
@@ -139,7 +139,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Current Model: UA Default (sample_avatar.vrm)"
+            android:text="Current Model: Yue Default (sample_avatar.vrm)"
             android:textColor="@color/text_primary"
             android:textSize="13sp" />
 
@@ -174,7 +174,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:layout_weight="1"
-                android:text="Reset Default UA"
+                android:text="Reset Default Yue"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -184,14 +184,42 @@
             android:layout_marginVertical="10dp"
             android:background="#26FFFFFF" />
 
-        <!-- 4. AVATAR QUALITY -->
+        <!-- 4. ADAPTIVE AVATAR QUALITY -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="4. Avatar Quality"
+            android:text="4. Adaptive Avatar Quality"
             android:textColor="@color/accent_purple"
             android:textSize="14sp"
             android:textStyle="bold" />
+
+        <LinearLayout
+            android:id="@+id/cardQualityAuto"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_quality_card_selected"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="AUTOMATIC (Recommended Default)"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Continuously adapts DPR, lighting, outlines &amp; spring-bones from FPS, RAM &amp; thermals."
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/cardQualityHigh"
@@ -207,7 +235,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="HIGH"
+                android:text="HIGH (Target 60 FPS)"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -216,7 +244,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Best visual quality. Requires a capable device."
+                android:text="Higher resolution, 3-point lighting, MToon outlines &amp; shadows where supported."
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -226,7 +254,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@drawable/bg_quality_card_selected"
+            android:background="@drawable/bg_quality_card"
             android:clickable="true"
             android:focusable="true"
             android:orientation="vertical"
@@ -235,7 +263,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="MEDIUM"
+                android:text="MEDIUM (Target 45 FPS)"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -244,7 +272,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Balanced visual quality and performance. Default."
+                android:text="Balanced resolution, improved lighting &amp; normal facial expressions."
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -263,7 +291,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="LOW"
+                android:text="LOW (Target 30 FPS)"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -272,7 +300,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Optimized for devices with limited RAM."
+                android:text="Low-end 2GB RAM optimization, lightweight lighting &amp; stepped spring-bones."
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -292,7 +320,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Apply Quality" />
+            android:text="Apply Quality Mode" />
 
         <View
             android:layout_width="match_parent"
@@ -300,11 +328,11 @@
             android:layout_marginVertical="10dp"
             android:background="#26FFFFFF" />
 
-        <!-- 5. PERFORMANCE -->
+        <!-- 5. PERFORMANCE & BENCHMARK -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="5. Performance &amp; Device RAM"
+            android:text="5. Avatar Performance &amp; Benchmark"
             android:textColor="@color/accent_purple"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -314,17 +342,46 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:lineSpacingMultiplier="1.2"
+            android:fontFamily="monospace"
+            android:lineSpacingMultiplier="1.18"
             android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
+            android:textSize="11sp" />
 
-        <Button
-            android:id="@+id/btnTrimMemory"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnRunBenchmark"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Run Benchmark (8s)"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnTrimMemory"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:text="Trim RAM Cache"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvBenchmarkResult"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Clear Chat Transcript" />
+            android:fontFamily="monospace"
+            android:lineSpacingMultiplier="1.15"
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp" />
 
         <View
             android:layout_width="match_parent"
@@ -332,11 +389,11 @@
             android:layout_marginVertical="10dp"
             android:background="#26FFFFFF" />
 
-        <!-- 6. DIAGNOSTICS -->
+        <!-- 6. DIAGNOSTIC DASHBOARD & CRASH REPORTS -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="6. Diagnostics"
+            android:text="6. Diagnostic Dashboard &amp; Crash Log"
             android:textColor="@color/accent_purple"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -351,11 +408,24 @@
             android:textColor="@color/text_secondary"
             android:textSize="11sp" />
 
-        <Button
-            android:id="@+id/btnRefreshDiagnostics"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Refresh Diagnostics" />
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnRefreshDiagnostics"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Refresh Telemetry" />
+
+            <Button
+                android:id="@+id/btnClearCrashes"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Clear Crash Log" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

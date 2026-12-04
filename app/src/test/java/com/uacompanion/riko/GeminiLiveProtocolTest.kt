@@ -10,9 +10,10 @@ import org.junit.Test
 class GeminiLiveProtocolTest {
 
     @Test
-    fun defaultSystemPrompt_enforcesUaIdentityWithoutRiko() {
-        assertTrue(Prefs.DEFAULT_SYSTEM_PROMPT.contains("Your name is UA"))
-        assertTrue(Prefs.DEFAULT_SYSTEM_PROMPT.contains("Never introduce yourself as Riko"))
+    fun defaultSystemPrompt_enforcesYueIdentityWithoutUaOrRiko() {
+        assertTrue(Prefs.DEFAULT_SYSTEM_PROMPT.contains("Your name is Yue"))
+        assertTrue(Prefs.DEFAULT_SYSTEM_PROMPT.contains("Never introduce yourself as UA or Riko"))
+        assertFalse(Prefs.DEFAULT_SYSTEM_PROMPT.contains("Your name is UA"))
         assertFalse(Prefs.DEFAULT_SYSTEM_PROMPT.contains("named Riko"))
     }
 
@@ -54,7 +55,7 @@ class GeminiLiveProtocolTest {
             {
               "serverContent": {
                 "inputTranscription": {"text": "What is your name?"},
-                "outputTranscription": {"text": "My name is UA."},
+                "outputTranscription": {"text": "My name is Yue."},
                 "modelTurn": {
                   "parts": [
                     {"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": "AQIDBA=="}}
@@ -68,7 +69,7 @@ class GeminiLiveProtocolTest {
 
         val events = GeminiLiveProtocol.parseServerMessage(msg)
         assertTrue(events.any { it is LiveServerEvent.InputTranscript && it.text == "What is your name?" })
-        assertTrue(events.any { it is LiveServerEvent.OutputTranscript && it.text == "My name is UA." })
+        assertTrue(events.any { it is LiveServerEvent.OutputTranscript && it.text == "My name is Yue." })
         val audio = events.filterIsInstance<LiveServerEvent.AudioChunk>().first()
         assertArrayEquals(byteArrayOf(0x01, 0x02, 0x03, 0x04), audio.pcmBytes)
         assertEquals(24000, audio.sampleRateHz)
@@ -116,9 +117,12 @@ class GeminiLiveProtocolTest {
     }
 
     @Test
-    fun vrmQualityAndDeviceCapability_defaultIsMediumAndClassifiesMultiSignal() {
-        assertEquals(VrmQuality.MEDIUM, VrmQuality.fromName(null))
-        assertEquals(VrmQuality.MEDIUM, VrmQuality.fromName("unknown"))
+    fun vrmQualityAndDeviceCapability_defaultIsAutomaticAndClassifiesMultiSignal() {
+        assertEquals(VrmQuality.AUTOMATIC, VrmQuality.fromName(null))
+        assertEquals(VrmQuality.AUTOMATIC, VrmQuality.fromName("unknown"))
+        assertEquals(30, VrmQuality.LOW.maxFps)
+        assertEquals(45, VrmQuality.MEDIUM.maxFps)
+        assertEquals(60, VrmQuality.HIGH.maxFps)
 
         assertEquals(
             CapabilityTier.LOW,

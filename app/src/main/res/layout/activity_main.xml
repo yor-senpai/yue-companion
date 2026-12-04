@@ -118,7 +118,7 @@
             android:maxLines="1"
             android:paddingHorizontal="12dp"
             android:paddingVertical="4dp"
-            android:text="UA Default • MEDIUM • Loading…"
+            android:text="Yue Default • AUTO • Loading…"
             android:textColor="@color/text_secondary"
             android:textSize="11sp" />
     </LinearLayout>
@@ -147,7 +147,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:lineSpacingMultiplier="1.2"
-                android:text="Tap the Mic button to talk with UA, or type below."
+                android:text="Tap the Mic button to talk with Yue, or type below."
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
         </ScrollView>
@@ -200,7 +200,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:contentDescription="Talk to UA"
+                android:contentDescription="Talk to Yue"
                 app:backgroundTint="@color/accent_purple"
                 app:fabCustomSize="54dp"
                 app:srcCompat="@drawable/ic_mic_off"
