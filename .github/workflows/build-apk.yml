@@ -27,35 +27,58 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Decode persistent CI release keystore
+        env:
+          YUE_KEYSTORE_B64: ${{ secrets.YUE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$YUE_KEYSTORE_B64" ]; then
+            echo "$YUE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/yue-release.p12"
+            echo "YUE_KEYSTORE_FILE=$RUNNER_TEMP/yue-release.p12" >> "$GITHUB_ENV"
+            echo "Loaded persistent CI release keystore."
+          else
+            echo "No persistent keystore configured; falling back to debug keystore."
+          fi
+
       - name: Run unit tests
         run: gradle testReleaseUnitTest
 
       - name: Build release APK
+        env:
+          YUE_KEYSTORE_PASS: ${{ secrets.YUE_KEYSTORE_PASS }}
+          YUE_KEY_ALIAS: ${{ secrets.YUE_KEY_ALIAS }}
+          YUE_KEY_PASS: ${{ secrets.YUE_KEY_PASS }}
         run: gradle assembleRelease
 
-      - name: Prepare APK asset
+      - name: Prepare versioned APK asset
         run: |
-          cp app/build/outputs/apk/release/app-release.apk yue-companion.apk
-          ls -lh yue-companion.apk
+          VER=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | cut -d'"' -f2)
+          APK_NAME="yue-${VER}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+          echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=v${VER}" >> "$GITHUB_ENV"
+          ls -lh "$APK_NAME"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: yue-companion-apk
-          path: yue-companion.apk
+          name: ${{ env.APK_NAME }}
+          path: ${{ env.APK_NAME }}
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.0
-          name: Yue 2.0 (Performance Optimized + Yue Identity)
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Yue ${{ env.RELEASE_TAG }} (Persistent Signing + Performance Update)
           body: |
-            **Yue 2.0** Android VRM AI Companion powered by **Gemini Live** bidirectional audio.
+            **Yue ${{ env.RELEASE_TAG }}** Android VRM AI Companion powered by **Gemini Live**.
 
-            ### Yue 2.0 Optimization Highlights
-            - Full **Yue** identity across UI, transcripts (`Yue:`), speaking status & Gemini system prompt
-            - Eliminated `HIGH`-quality OOM/context-loss crashes: single `WebGLRenderer`, safe texture resolution caps, no double-VRM reload on quality switch
-            - **VRM pipeline optimization**: `VRMUtils.combineMorphs` (399 -> ~18 expression morphs), MToon outline tiering, core-only shadows, `alpha: false` WebGL backdrop, and decoupled spring-bone step rate
-            - **AdaptiveQualityController**: `AUTOMATIC` (default), `LOW` (30 FPS), `MEDIUM` (45 FPS), `HIGH` (60 FPS) with anti-oscillation hysteresis, thermal monitoring & RAM guard
-            - **Diagnostic Dashboard & 8s Benchmark**: live FPS, Avg FPS, 1% low, frame time, draw calls, triangles, RAM, thermal status, crash/WebGL logs & before/after comparison
-          files: yue-companion.apk
+            ### Signing & Update Fix
+            - Versioned APK asset (`${{ env.APK_NAME }}`, `versionCode 3`) to prevent Download filename collisions
+            - Persistent CI release signing keystore so all future versions update cleanly in-place (if upgrading from an older random debug-key build, uninstall the old app once first)
+
+            ### Yue 2.0 Highlights
+            - Complete **Yue** identity (`Yue` app name, `"Your name is Yue"`, `"Yue:"` transcripts)
+            - VRM pipeline optimizations (`VRMUtils.combineMorphs`, MToon outline tiering, core-only shadows, `alpha: false` backdrop, stepped spring-bones)
+            - `AdaptiveQualityController` (`AUTOMATIC` default, `LOW` 30fps / `MEDIUM` 45fps / `HIGH` 60fps) + thermal/RAM guard
+            - Diagnostic Dashboard & 8-second live Benchmark
+          files: ${{ env.APK_NAME }}

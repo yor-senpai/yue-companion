@@ -11,10 +11,22 @@ android {
         applicationId = "com.uacompanion.riko"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("ciRelease") {
+            val ksPath = System.getenv("YUE_KEYSTORE_FILE")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("YUE_KEYSTORE_PASS")
+                keyAlias = System.getenv("YUE_KEY_ALIAS") ?: "yue"
+                keyPassword = System.getenv("YUE_KEY_PASS")
+            }
+        }
     }
 
     buildTypes {
@@ -25,8 +37,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Signed with debug keystore so CI builds install directly on Android phones
-            signingConfig = signingConfigs.getByName("debug")
+            val ksPath = System.getenv("YUE_KEYSTORE_FILE")
+            signingConfig = if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                signingConfigs.getByName("ciRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
         debug {
             isMinifyEnabled = false
