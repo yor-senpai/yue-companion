@@ -73,13 +73,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Yue ${{ env.RELEASE_TAG }} (Visible VRM + Firebase + Brain Memory)
+          name: Yue ${{ env.RELEASE_TAG }} (Jarvis Mobile AI Agent)
           body: |
-            **Yue ${{ env.RELEASE_TAG }}** Android VRM AI Companion powered by **Gemini Live** + **Firebase** + **Personal Brain Memory**.
+            **Yue ${{ env.RELEASE_TAG }}** — Voice-First Jarvis AI Phone Agent for Android powered by **Gemini Live** + **Firebase** + **Personal Brain Memory**.
 
-            ### Fixes & New Features
-            - **Fixed 3D Avatar Invisible Bug on ULTRALOW/LOW/MEDIUM**: fixed multi-material `[MainMaterial, OutlineMaterial]` visibility culling so Yue's body, outfit, face skin, and hair render cleanly on every quality level
-            - **Fixed Clipped Status Pill UI**: shortened live status pill labels (`Offline • Tap Mic`, `Live • Listening`, `Online • Muted`, `Yue speaking…`)
-            - **Firebase Backend + Google Sign-In & Email Auth**: link `google-services.json` in-app (or at CI build) for Google Sign-In/Sign-Up, Cloud Firestore user memory sync, and Firebase Storage backup
-            - **Yue Brain Memory + SAF Folder Setup (like AntiGem)**: automatically learns & stores your name, how you work, preferences, and facts during voice/text conversations; syncs to Firestore + user-selected folder (`yue_memory.md`, `yue_conversations.md`), with guided setup prompt when unconfigured
+            ### What's New in 3.0.0
+            - **Jarvis Holographic Orb UI (Zero VRM/WebView Overhead)**: Replaced the 3D VRM WebView with a native hardware-accelerated 60+ FPS Fibonacci particle core (`JarvisOrbView`) reacting live to voice RMS & active tools
+            - **5 Specialized Jarvis Agent Modes**: Assistant Agent, Phone Control, Research Agent, Productivity, and Copywriter
+            - **13 Real Phone Agent Tools**: Open installed Android apps (`PackageManager` fuzzy match + aliases), live Web Search & URLs, native Android Alarms & Timers, Dial/SMS/Email/WhatsApp/Share drafts, SAF Folder Markdown notes (`write_note_to_folder` / `read_notes_from_folder`), Device Telemetry (`Battery`, `Network`, `Time`), Clipboard, and Memory Brain tools
+            - **Firebase Auth/Firestore/Storage + SAF Folder Brain**: Persistent cross-device user memory & Markdown notes
           files: ${{ env.APK_NAME }}

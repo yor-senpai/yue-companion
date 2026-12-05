@@ -40,12 +40,16 @@ class GeminiLiveProtocolTest {
         assertTrue(setup.has("inputAudioTranscription"))
         assertTrue(setup.has("outputAudioTranscription"))
         assertTrue(setup.has("tools"))
-        val fnName = setup.getJSONArray("tools")
+        val decls = setup.getJSONArray("tools")
             .getJSONObject(0)
             .getJSONArray("functionDeclarations")
-            .getJSONObject(0)
-            .getString("name")
-        assertEquals("save_memory", fnName)
+        val names = (0 until decls.length()).map { decls.getJSONObject(it).getString("name") }
+        assertTrue(names.contains("save_memory"))
+        assertTrue(names.contains("open_app"))
+        assertTrue(names.contains("web_search"))
+        assertTrue(names.contains("set_alarm"))
+        assertTrue(names.contains("write_note_to_folder"))
+        assertTrue(names.contains("get_device_status"))
     }
 
     @Test
@@ -145,35 +149,28 @@ class GeminiLiveProtocolTest {
     }
 
     @Test
-    fun vrmQualityAndDeviceCapability_defaultIsAutomaticAndClassifiesMultiSignal() {
-        assertEquals(VrmQuality.AUTOMATIC, VrmQuality.fromName(null))
-        assertEquals(VrmQuality.AUTOMATIC, VrmQuality.fromName("unknown"))
-        assertEquals(30, VrmQuality.LOW.maxFps)
-        assertEquals(45, VrmQuality.MEDIUM.maxFps)
-        assertEquals(60, VrmQuality.HIGH.maxFps)
+    fun jarvisCommandHelper_matchesAppsGreetingsUrlsAndNotes() {
+        assertEquals(JarvisAgentMode.ASSISTANT, JarvisAgentMode.fromName(null))
+        assertEquals(JarvisAgentMode.PHONE_CONTROL, JarvisAgentMode.fromName("phone_control"))
 
-        assertEquals(
-            CapabilityTier.LOW,
-            DeviceCapability.classifyCapability(
-                totalRamMb = 2048,
-                availableRamMb = 380,
-                isLowMemory = true,
-                memoryClassMb = 96,
-                cpuCores = 4,
-                maxTextureSize = 2048
-            )
+        val apps = listOf(
+            InstalledAppInfo("YouTube", "com.google.android.youtube"),
+            InstalledAppInfo("WhatsApp", "com.whatsapp"),
+            InstalledAppInfo("Spotify", "com.spotify.music"),
+            InstalledAppInfo("Chrome", "com.android.chrome")
         )
-        assertEquals(
-            CapabilityTier.HIGH,
-            DeviceCapability.classifyCapability(
-                totalRamMb = 8192,
-                availableRamMb = 3200,
-                isLowMemory = false,
-                memoryClassMb = 384,
-                cpuCores = 8,
-                maxTextureSize = 8192
-            )
+        assertEquals("com.google.android.youtube", JarvisCommandHelper.bestMatchingApp("yt", apps)?.packageName)
+        assertEquals("com.whatsapp", JarvisCommandHelper.bestMatchingApp("WhatsApp", apps)?.packageName)
+        assertEquals("com.spotify.music", JarvisCommandHelper.bestMatchingApp("spot", apps)?.packageName)
+
+        val mems = listOf(
+            MemoryEntry(id = "1", category = "identity", content = "User's name is Rohit", source = "voice")
         )
+        val name = JarvisCommandHelper.extractUserDisplayName(mems, "Fallback User")
+        assertEquals("Rohit", name)
+        assertEquals("Good morning, Rohit", JarvisCommandHelper.greetingForHour(9, name))
+        assertEquals("https://github.com/yor-senpai", JarvisCommandHelper.normalizeUrl("github.com/yor-senpai"))
+        assertEquals("work_tasks.md", JarvisCommandHelper.sanitizeNoteFilename("../work tasks"))
     }
 
     @Test

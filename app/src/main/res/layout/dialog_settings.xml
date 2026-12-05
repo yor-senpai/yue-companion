@@ -9,12 +9,12 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
-        <!-- 0. ACCOUNT, FIREBASE & YUE BRAIN MEMORY -->
+        <!-- 0. ACCOUNT, FIREBASE & YUE BRAIN -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="0. Google Account, Firebase &amp; Yue Brain"
-            android:textColor="@color/accent_purple"
+            android:textColor="@color/accent_pink"
             android:textSize="14sp"
             android:textStyle="bold" />
 
@@ -41,7 +41,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="Local Memory Folder: Not selected"
+            android:text="Local Memory &amp; Notes Folder: Not selected"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
@@ -139,12 +139,12 @@
             android:orientation="horizontal">
 
             <Button
-                android:id="@+id/btnBackupVrmCloud"
+                android:id="@+id/btnBackupBrainCloud"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Backup VRM to Firebase"
+                android:text="Upload Markdown to Storage"
                 android:textSize="11sp" />
 
             <Button
@@ -161,9 +161,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
-            android:textIsSelectable="true"
             android:text="Signing SHA-1: Loading…"
             android:textColor="@color/text_secondary"
+            android:textIsSelectable="true"
             android:textSize="10sp" />
 
         <View
@@ -177,7 +177,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="1. AI &amp; Gemini"
-            android:textColor="@color/accent_purple"
+            android:textColor="@color/accent_pink"
             android:textSize="14sp"
             android:textStyle="bold" />
 
@@ -215,7 +215,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Yue System Prompt (Identity &amp; Personality)"
+            android:text="Yue Jarvis System Prompt (Identity &amp; Tool Persona)"
             android:textColor="@color/text_primary"
             android:textSize="12sp" />
 
@@ -235,7 +235,7 @@
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Reset Default Yue Prompt" />
+            android:text="Reset Default Yue Jarvis Prompt" />
 
         <View
             android:layout_width="match_parent"
@@ -248,7 +248,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="2. Voice &amp; Audio"
-            android:textColor="@color/accent_purple"
+            android:textColor="@color/accent_pink"
             android:textSize="14sp"
             android:textStyle="bold" />
 
@@ -288,263 +288,33 @@
             android:layout_marginVertical="10dp"
             android:background="#26FFFFFF" />
 
-        <!-- 3. AVATAR MODEL -->
+        <!-- 3. JARVIS PHONE AGENT MODULES -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="3. Avatar Model"
-            android:textColor="@color/accent_purple"
+            android:text="3. Jarvis Phone Agent &amp; Connected Apps"
+            android:textColor="@color/accent_pink"
             android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/tvActiveModelName"
+            android:id="@+id/tvAgentCapabilities"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Current Model: Yue Default (sample_avatar.vrm)"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/tvModelLoadingStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="Status: Ready"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/btnImportVrmSettings"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Import Custom VRM"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnResetDefaultVrm"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:text="Reset Default Yue"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="10dp"
-            android:background="#26FFFFFF" />
-
-        <!-- 4. ADAPTIVE AVATAR QUALITY -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="4. Adaptive Avatar Quality"
-            android:textColor="@color/accent_purple"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:id="@+id/cardQualityAuto"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_quality_card_selected"
-            android:clickable="true"
-            android:focusable="true"
-            android:orientation="vertical"
-            android:padding="12dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="AUTOMATIC (Recommended Default)"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Continuously adapts DPR, lighting, outlines &amp; spring-bones from FPS, RAM &amp; thermals."
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/cardQualityHigh"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_quality_card"
-            android:clickable="true"
-            android:focusable="true"
-            android:orientation="vertical"
-            android:padding="12dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="HIGH (Target 60 FPS)"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Higher resolution, 3-point lighting, MToon outlines &amp; shadows where supported."
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/cardQualityMedium"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_quality_card"
-            android:clickable="true"
-            android:focusable="true"
-            android:orientation="vertical"
-            android:padding="12dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="MEDIUM (Target 45 FPS)"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Balanced resolution, improved lighting &amp; normal facial expressions."
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/cardQualityLow"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_quality_card"
-            android:clickable="true"
-            android:focusable="true"
-            android:orientation="vertical"
-            android:padding="12dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="LOW (Target 30 FPS)"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Low-end 2GB RAM optimization, lightweight lighting &amp; stepped spring-bones."
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <TextView
-            android:id="@+id/tvQualitySummary"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
             android:lineSpacingMultiplier="1.2"
+            android:text="Tools active: App Launcher, Web Search, URLs, Alarms &amp; Timers, Dial/SMS/Email/WhatsApp/Share, Folder Markdown Notes, Device Status, Clipboard, Brain Memory."
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
         <Button
-            android:id="@+id/btnApplyQuality"
+            android:id="@+id/btnInspectPhoneApps"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="Apply Quality Mode" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="10dp"
-            android:background="#26FFFFFF" />
-
-        <!-- 5. PERFORMANCE & BENCHMARK -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="5. Avatar Performance &amp; Benchmark"
-            android:textColor="@color/accent_purple"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvPerfInfo"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:fontFamily="monospace"
-            android:lineSpacingMultiplier="1.18"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/btnRunBenchmark"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Run Benchmark (8s)"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnTrimMemory"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:text="Trim RAM Cache"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <TextView
-            android:id="@+id/tvBenchmarkResult"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:fontFamily="monospace"
-            android:lineSpacingMultiplier="1.15"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
+            android:text="Scan Phone Apps &amp; Test Device Status"
+            android:textSize="12sp" />
 
         <View
             android:layout_width="match_parent"
@@ -552,12 +322,12 @@
             android:layout_marginVertical="10dp"
             android:background="#26FFFFFF" />
 
-        <!-- 6. DIAGNOSTIC DASHBOARD & CRASH REPORTS -->
+        <!-- 4. DIAGNOSTIC DASHBOARD & CRASH LOG -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="6. Diagnostic Dashboard &amp; Crash Log"
-            android:textColor="@color/accent_purple"
+            android:text="4. Diagnostic Dashboard &amp; Crash Log"
+            android:textColor="@color/accent_pink"
             android:textSize="14sp"
             android:textStyle="bold" />
 

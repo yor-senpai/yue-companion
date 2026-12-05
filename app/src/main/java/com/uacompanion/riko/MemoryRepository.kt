@@ -322,13 +322,19 @@ class MemoryRepository(
         }
     }
 
+    fun listMemories(): List<MemoryEntry> = getAll()
+
     fun buildEnrichedSystemPrompt(basePrompt: String): String {
         val user = FirebaseBackend.currentUser(context, prefs)
         val snapshot = getAll().take(35)
-        if (user == null && snapshot.isEmpty()) return basePrompt
+        val activeMode = prefs.agentMode
+        val folderLabel = prefs.localMemoryFolderLabel.ifBlank { "Internal notes fallback" }
 
         return buildString {
             append(basePrompt.trim())
+            append("\n\n[ACTIVE JARVIS AGENT MODE: ${activeMode.title}]")
+            append("\n${activeMode.promptDirective}")
+            append("\nNotes & Memory Folder: $folderLabel")
             append("\n\n[YUE PERSONAL MEMORY BRAIN]")
             if (user != null) {
                 val acctName = user.displayName ?: ""
@@ -342,8 +348,9 @@ class MemoryRepository(
                 for (item in snapshot) {
                     append("\n- [${item.category}] ${item.content}")
                 }
+            } else {
+                append("\nNo personal facts saved yet. When the user tells you their name, how they work, or asks you to remember anything, call save_memory immediately.")
             }
-            append("\nWhen the user tells you their name, how they work, preferences, or asks you to remember anything, call save_memory immediately.")
         }
     }
 

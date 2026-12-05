@@ -52,59 +52,162 @@ object GeminiLiveProtocol {
         }
 
         if (enableMemoryTools) {
-            val saveMemTool = JSONObject()
-                .put("name", "save_memory")
+            val decls = JSONArray()
                 .put(
-                    "description",
-                    "Save a persistent personal memory about the user such as their name, how they work, workflow, tools, preferences, or important facts they share."
+                    fnDecl(
+                        name = "save_memory",
+                        description = "Save a persistent personal memory about the user such as their name, how they work, workflow, tools, preferences, or important facts they share.",
+                        props = JSONObject()
+                            .put("category", prop("STRING", "One of: identity, work, preference, fact"))
+                            .put("fact", prop("STRING", "Clear concise fact to remember about the user")),
+                        required = listOf("fact")
+                    )
                 )
                 .put(
-                    "parameters",
-                    JSONObject()
-                        .put("type", "OBJECT")
-                        .put(
-                            "properties",
-                            JSONObject()
-                                .put(
-                                    "category",
-                                    JSONObject()
-                                        .put("type", "STRING")
-                                        .put("description", "One of: identity, work, preference, fact")
-                                )
-                                .put(
-                                    "fact",
-                                    JSONObject()
-                                        .put("type", "STRING")
-                                        .put("description", "Clear concise fact to remember about the user")
-                                )
-                        )
-                        .put("required", JSONArray().put("fact"))
+                    fnDecl(
+                        name = "forget_memory",
+                        description = "Remove outdated memories matching a keyword when the user asks to forget something.",
+                        props = JSONObject()
+                            .put("query", prop("STRING", "Keyword to search and remove from memory")),
+                        required = listOf("query")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "open_app",
+                        description = "Open an installed app on the user's Android phone by name (e.g. YouTube, WhatsApp, Spotify, Chrome, Camera, Gmail, Settings).",
+                        props = JSONObject()
+                            .put("app_name", prop("STRING", "Name or alias of the Android app to launch")),
+                        required = listOf("app_name")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "list_installed_apps",
+                        description = "Inspect installed launcher apps on the user's Android phone, optionally filtered by keyword.",
+                        props = JSONObject()
+                            .put("filter", prop("STRING", "Optional keyword to filter app names")),
+                        required = emptyList()
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "web_search",
+                        description = "Search the web in Android browser using Google Search.",
+                        props = JSONObject()
+                            .put("query", prop("STRING", "Search query")),
+                        required = listOf("query")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "open_url",
+                        description = "Open a specific website URL on the user's Android phone.",
+                        props = JSONObject()
+                            .put("url", prop("STRING", "Website URL to open")),
+                        required = listOf("url")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "set_alarm",
+                        description = "Set an alarm on the user's Android Clock app.",
+                        props = JSONObject()
+                            .put("hour", prop("INTEGER", "Hour in 24-hour format (0-23)"))
+                            .put("minute", prop("INTEGER", "Minute (0-59)"))
+                            .put("label", prop("STRING", "Alarm label or reminder message")),
+                        required = listOf("hour", "minute")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "set_timer",
+                        description = "Start a countdown timer on the user's Android Clock app.",
+                        props = JSONObject()
+                            .put("seconds", prop("INTEGER", "Timer duration in seconds"))
+                            .put("label", prop("STRING", "Timer label")),
+                        required = listOf("seconds")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "draft_communication",
+                        description = "Open dialer, SMS, email, WhatsApp, or share sheet with prefilled recipient and message.",
+                        props = JSONObject()
+                            .put("channel", prop("STRING", "One of: dial, sms, email, whatsapp, share"))
+                            .put("recipient", prop("STRING", "Phone number, email address, or optional contact identifier"))
+                            .put("subject", prop("STRING", "Email subject or share title"))
+                            .put("message", prop("STRING", "Body text of the drafted message")),
+                        required = listOf("channel")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "write_note_to_folder",
+                        description = "Save or append a Markdown note, task list, or summary into the user's selected Yue folder.",
+                        props = JSONObject()
+                            .put("filename", prop("STRING", "Markdown filename such as work_tasks.md or daily_notes.md"))
+                            .put("title", prop("STRING", "Heading for this note entry"))
+                            .put("content", prop("STRING", "Markdown content to save"))
+                            .put("append", prop("BOOLEAN", "True to append, false to overwrite")),
+                        required = listOf("content")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "read_notes_from_folder",
+                        description = "List files or read a specific Markdown file inside the user's selected Yue folder.",
+                        props = JSONObject()
+                            .put("filename", prop("STRING", "Filename to read, or blank to list files in folder")),
+                        required = emptyList()
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "get_device_status",
+                        description = "Check live phone battery percentage, charging status, current date/time, network, active Jarvis agent mode, and memory sync state.",
+                        props = JSONObject(),
+                        required = emptyList()
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "copy_to_clipboard",
+                        description = "Copy generated text, drafts, links, or summaries to Android clipboard.",
+                        props = JSONObject()
+                            .put("text", prop("STRING", "Text to copy to clipboard")),
+                        required = listOf("text")
+                    )
                 )
 
-            val forgetMemTool = JSONObject()
-                .put("name", "forget_memory")
-                .put("description", "Remove outdated memories matching a keyword when the user asks to forget something.")
-                .put(
-                    "parameters",
-                    JSONObject()
-                        .put("type", "OBJECT")
-                        .put(
-                            "properties",
-                            JSONObject().put(
-                                "query",
-                                JSONObject()
-                                    .put("type", "STRING")
-                                    .put("description", "Keyword to search and remove from memory")
-                            )
-                        )
-                        .put("required", JSONArray().put("query"))
-                )
-
-            val decls = JSONArray().put(saveMemTool).put(forgetMemTool)
             setup.put("tools", JSONArray().put(JSONObject().put("functionDeclarations", decls)))
         }
 
         return JSONObject().put("setup", setup).toString()
+    }
+
+    private fun prop(type: String, description: String): JSONObject {
+        return JSONObject().put("type", type).put("description", description)
+    }
+
+    private fun fnDecl(
+        name: String,
+        description: String,
+        props: JSONObject,
+        required: List<String>
+    ): JSONObject {
+        val parameters = JSONObject()
+            .put("type", "OBJECT")
+            .put("properties", props)
+        if (required.isNotEmpty()) {
+            val reqArr = JSONArray()
+            required.forEach { reqArr.put(it) }
+            parameters.put("required", reqArr)
+        }
+        return JSONObject()
+            .put("name", name)
+            .put("description", description)
+            .put("parameters", parameters)
     }
 
     fun buildAudioChunkJson(pcmBytes: ByteArray, length: Int = pcmBytes.size): String {

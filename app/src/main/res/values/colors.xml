@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_dark">#0C0B12</color>
-    <color name="surface_panel">#CC181626</color>
-    <color name="surface_card">#1F1C30</color>
-    <color name="surface_card_selected">#342959</color>
-    <color name="accent_purple">#8B5CF6</color>
+    <color name="bg_dark">#07060C</color>
+    <color name="surface_panel">#D9120E1D</color>
+    <color name="surface_card">#171226</color>
+    <color name="surface_card_selected">#2A183B</color>
+    <color name="accent_purple">#A855F7</color>
     <color name="accent_pink">#EC4899</color>
+    <color name="accent_rose">#F472B6</color>
+    <color name="accent_cyan">#22D3EE</color>
     <color name="accent_green">#10B981</color>
     <color name="accent_red">#EF4444</color>
-    <color name="text_primary">#F3F0FF</color>
-    <color name="text_secondary">#B4AED0</color>
+    <color name="text_primary">#F8F5FF</color>
+    <color name="text_secondary">#B2A8D4</color>
+    <color name="stroke_subtle">#2EE879F9</color>
+    <color name="stroke_active">#CCEC4899</color>
 </resources>

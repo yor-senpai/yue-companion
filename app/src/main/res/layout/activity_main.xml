@@ -6,19 +6,19 @@
     android:background="@color/bg_dark"
     android:fitsSystemWindows="true">
 
-    <!-- 3D VRM Avatar WebView -->
-    <WebView
-        android:id="@+id/webView"
+    <!-- 60+ FPS Native Canvas Holographic Jarvis Particle Orb -->
+    <com.uacompanion.riko.JarvisOrbView
+        android:id="@+id/jarvisOrbView"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Top Status & Action Bar -->
+    <!-- Top Jarvis HUD Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
         android:orientation="vertical"
-        android:paddingHorizontal="12dp"
+        android:paddingHorizontal="14dp"
         android:paddingTop="10dp"
         android:paddingBottom="6dp">
 
@@ -71,24 +71,12 @@
                 app:tint="@color/text_primary" />
 
             <ImageButton
-                android:id="@+id/btnResetCamera"
+                android:id="@+id/btnOpenBrain"
                 android:layout_width="38dp"
                 android:layout_height="38dp"
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_pill"
-                android:contentDescription="Reset Camera"
-                android:padding="9dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_refresh"
-                app:tint="@color/text_primary" />
-
-            <ImageButton
-                android:id="@+id/btnLoadVrm"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_pill"
-                android:contentDescription="Import VRM"
+                android:contentDescription="Yue Brain and Folder"
                 android:padding="9dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_folder"
@@ -107,23 +95,45 @@
                 app:tint="@color/text_primary" />
         </LinearLayout>
 
-        <!-- Compact Avatar & Quality Status Chip -->
+        <!-- Greeting & Active Agent HUD Pill -->
+        <TextView
+            android:id="@+id/tvGreeting"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:text="Good morning, Commander"
+            android:textColor="@color/text_primary"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvJarvisSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center"
+            android:text="Yue Jarvis OS • Phone Agent &amp; Brain Ready"
+            android:textColor="@color/accent_rose"
+            android:textSize="12sp" />
+
         <TextView
             android:id="@+id/hudMetaText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
             android:layout_marginTop="6dp"
             android:background="@drawable/bg_pill"
             android:ellipsize="end"
             android:maxLines="1"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="4dp"
-            android:text="Yue Default • AUTO • Loading…"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="5dp"
+            android:text="Assistant Agent • Phone Control Ready"
             android:textColor="@color/text_secondary"
             android:textSize="11sp" />
     </LinearLayout>
 
-    <!-- Bottom Controls & Transcript Overlay -->
+    <!-- Bottom Agent Modules, Transcript & Command Dock -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -132,13 +142,166 @@
         android:paddingHorizontal="12dp"
         android:paddingBottom="12dp">
 
+        <!-- Jarvis Multi-Agent Quick Cards -->
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/cardModeAssistant"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_quality_card_selected"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="8dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Assistant Agent"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="● Ready"
+                        android:textColor="@color/accent_pink"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/cardModePhone"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_quality_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="8dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Phone Control"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="● Apps &amp; Calls"
+                        android:textColor="@color/accent_green"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/cardModeResearch"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_quality_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="8dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Research Agent"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="● Web &amp; Search"
+                        android:textColor="@color/accent_cyan"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/cardModeProductivity"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_quality_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="8dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Productivity"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="● Clock &amp; Notes"
+                        android:textColor="@color/accent_purple"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/cardModeCopywriter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_quality_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="8dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Copywriter"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="● Draft &amp; Share"
+                        android:textColor="@color/accent_rose"
+                        android:textSize="10sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </HorizontalScrollView>
+
         <!-- Live Transcript Box -->
         <ScrollView
             android:id="@+id/transcriptScroll"
             android:layout_width="match_parent"
-            android:layout_height="120dp"
+            android:layout_height="112dp"
             android:layout_marginBottom="10dp"
-            android:background="@drawable/bg_pill"
+            android:background="@drawable/bg_quality_card"
             android:padding="12dp"
             android:scrollbars="none">
 
@@ -146,13 +309,13 @@
                 android:id="@+id/transcriptText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:lineSpacingMultiplier="1.2"
-                android:text="Tap the Mic button to talk with Yue, or type below."
+                android:lineSpacingMultiplier="1.22"
+                android:text="Tap the Mic button to talk with Yue Jarvis, or command below."
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
         </ScrollView>
 
-        <!-- Text + Mic Dock -->
+        <!-- Text + Mic Command Dock -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -192,7 +355,7 @@
                     android:padding="8dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_send"
-                    app:tint="@color/accent_purple" />
+                    app:tint="@color/accent_pink" />
             </LinearLayout>
 
             <com.google.android.material.floatingactionbutton.FloatingActionButton
@@ -200,11 +363,11 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:contentDescription="Talk to Yue"
-                app:backgroundTint="@color/accent_purple"
-                app:fabCustomSize="54dp"
-                app:srcCompat="@drawable/ic_mic_off"
-                app:tint="@android:color/white" />
+                android:contentDescription="Microphone"
+                android:src="@drawable/ic_mic_off"
+                app:backgroundTint="@color/accent_pink"
+                app:fabSize="normal"
+                app:tint="@color/text_primary" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>
