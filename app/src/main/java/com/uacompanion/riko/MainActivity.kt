@@ -742,7 +742,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         }
 
         fun refreshTelemetryViews() {
-            val diag = audioEngine.snapshotDiagnostics()
+            val diag = audioEngine.getDiagnostics()
             tvAudioPipelineStatus.text =
                 "In: ${diag.inputSampleRateHz}Hz • Out: ${diag.outputSampleRateHz}Hz • Queue: ${diag.queueDepth} • Overflow: ${diag.queueOverflows}"
 
@@ -755,7 +755,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                 appendLine("Brain Count : ${memoryRepository.getAll().size} entries")
                 appendLine("=== AUDIO ENGINE DIAGNOSTICS ===")
                 appendLine("Chunks In   : ${diag.chunksReceived} (${diag.bytesReceived} bytes)")
-                appendLine("Queue Depth : ${diag.queueDepth} (${diag.bufferedBytes} bytes) | Drop: ${diag.queueOverflows}")
+                appendLine("Queue Depth : ${diag.queueDepth} (${diag.queuedBytes} bytes) | Drop: ${diag.queueOverflows}")
                 appendLine("Bytes Out   : ${diag.bytesWritten} | Partial: ${diag.partialWrites}")
                 appendLine("Turns Done  : ${diag.turnCompletions} | Interrupts: ${diag.playbackInterruptions} | Err: ${diag.audioTrackErrors}")
                 appendLine("=== CRASH REPORTS (LAST 5) ===")
@@ -790,11 +790,13 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             }
         }
         btnBackupBrainCloud.setOnClickListener {
-            if (FirebaseBackend.currentUser(this, prefs) == null) {
+            val user = FirebaseBackend.currentUser(this, prefs)
+            if (user == null) {
                 Toast.makeText(this, "Sign in with Google or Email first", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            val md = memoryRepository.exportMarkdown()
+            val accountLabel = user.displayName?.ifBlank { user.email } ?: user.email ?: ""
+            val md = MemoryBrainHelper.toMarkdown(memoryRepository.getAll(), accountLabel)
             uiScope.launch {
                 val res = FirebaseBackend.uploadMemoryMarkdownToStorage(this@MainActivity, prefs, md)
                 Toast.makeText(
