@@ -73,16 +73,20 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Yue ${{ env.RELEASE_TAG }} (Autonomous Jarvis / Hermes Phone Agent + Fixed Voice Socket)
+          name: Yue ${{ env.RELEASE_TAG }} (Rox-Inspired UI + Restored Voice Pipeline + Music Verification + Modular VRM)
           body: |
-            **Yue ${{ env.RELEASE_TAG }}** — Autonomous **Jarvis & Hermes AI Phone Agent** for Android powered by **Gemini Live**, **Accessibility Screen Control**, **Gmail API**, **Notifications**, & **Firebase Brain**.
+            **Yue ${{ env.RELEASE_TAG }}** — Major upgrade combining the **Rox-Inspired Emerald Glass UI**, **Restored Version 1 Gemini Live WebSocket Voice Pipeline**, **Verified Music Playback Execution**, **Modular Optional 3D VRM**, **Device Intelligence**, and the official **Purple Y-Moon Brand Icon**.
 
-            ### What's Fixed & New in 3.1.0
-            - **Fixed Voice-to-Voice WebSocket & Mic On/Off Bug**:
-              - Removed stale `WebSocket` close race where closing an old socket shut off newly started mic recording
-              - Omitted empty `"properties": {}` on zero-arg tool schemas (`read_screen`, `get_device_status`, `list_connected_apps`) so Gemini Live never drops with WebSocket `1007`
-              - Added automatic `AudioRecord` source fallback (`VOICE_COMMUNICATION` -> `VOICE_RECOGNITION` -> `MIC`), live voice RMS orb reactivity while speaking, and exact WebSocket close/error diagnostics
-            - **Autonomous In-App Control (`YueAccessibilityService`)**: Yue can open apps, inspect active screens (`read_screen`), tap UI buttons/chats (`tap_screen_element` / `tap_coordinates`), type into fields (`type_text_on_screen`), scroll, and navigate autonomously
-            - **Gmail Inbox & Notification Reader (`GmailApiClient` + `YueNotificationListener`)**: Check, read, and send emails (`check_emails`, `read_email_detail`, `send_email`) + inspect recent WhatsApp/Gmail/SMS notifications
-            - **Connect Apps Hub (`ConnectedAppsRepository`)**: Connect Accessibility, Notification Reader, Gmail OAuth, and external webhook/n8n/Hermes connectors from the top bar
+            ### Highlights in ${{ env.RELEASE_TAG }}
+            - **Restored V1 WebSocket Voice Pipeline + Centralized `VoiceSessionManager`**:
+              - Explicit 8-state machine (`IDLE`, `CONNECTING`, `CONNECTED`, `LISTENING`, `PROCESSING`, `SPEAKING`, `RECONNECTING`, `ERROR`)
+              - Single microphone owner, single active WebSocket connection, off-thread tool execution, bounded non-looping reconnect, and Pure V1 Voice toggle
+            - **Rox-Inspired Yue UI + Profile & Memory + 12-Section Settings**:
+              - Deep emerald/almost-black glassmorphism (`EMERALD`, `CYAN`, `VIOLET`, `ROSE`), glossy 3D orb, live waveform, slide-up Chat drawer, top-right translucent dropdown, full Profile & Memory modal (Photo, First/Last Name, Puck/Kore voice, Memory, Saved by Yue, Reminders, Routines, Account & Self Test)
+            - **Verified Music Playback (`MusicExecutionEngine`)**:
+              - Resolves song & artist metadata, opens the actual music app (`Spotify`, `YouTube Music`, `Apple Music`, etc.), triggers playback, and verifies real playback state (`MediaSessionManager` / `AudioManager.isMusicActive`) without falsely claiming search == playing
+            - **Modular Optional VRM Avatar (`VrmAvatarController`) + Y-Moon App Icon**:
+              - Toggleable 3D VRM support (`AUTOMATIC`/`HIGH`/`MEDIUM`/`LOW`, `.vrm` header validator, non-blocking fallback) plus adaptive purple Y-Moon launcher icons
+            - **Device Intelligence (`ScreenCaptureManager` + `YueAccessibilityService` + Foreground Service)**:
+              - User-authorized `MediaProjection` screen reading/OCR via Gemini Vision + Accessibility Screen Control with visible Stop Automation bar and sensitive-action confirmation
           files: ${{ env.APK_NAME }}

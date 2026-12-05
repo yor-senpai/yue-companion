@@ -292,6 +292,56 @@ object GeminiLiveProtocol {
                         required = listOf("text")
                     )
                 )
+                .put(
+                    fnDecl(
+                        name = "play_music",
+                        description = "Search for a specific song/artist, open the actual music app on the phone (Spotify, YouTube Music, Apple Music, or default player), initiate playback, and return verified playback status. NEVER claim music is playing unless this tool confirms VERIFIED_PLAYING.",
+                        props = JSONObject()
+                            .put("query", prop("STRING", "Full song query such as 'Bare Minimum' or 'Believer Imagine Dragons'"))
+                            .put("title", prop("STRING", "Optional song title if explicitly separated"))
+                            .put("artist", prop("STRING", "Optional artist name if known"))
+                            .put("app_preference", prop("STRING", "Optional preferred app: spotify, youtube_music, apple_music, or auto")),
+                        required = listOf("query")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "control_music",
+                        description = "Control currently active music/media playback or volume on Android (play, pause, resume, next, previous, volume_up, volume_down, set_volume, open_player, status).",
+                        props = JSONObject()
+                            .put("command", prop("STRING", "One of: play, pause, resume, next, previous, volume_up, volume_down, set_volume, open_player, status"))
+                            .put("value", prop("INTEGER", "Optional 0-100 volume percentage when command is set_volume")),
+                        required = listOf("command")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "analyze_screen_vision",
+                        description = "Capture user-authorized screen content (MediaProjection screenshot + Accessibility UI tree) and inspect visible text/UI for Gemini understanding.",
+                        props = JSONObject()
+                            .put("question", prop("STRING", "Optional question about what is visible on screen")),
+                        required = emptyList()
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "manage_reminders",
+                        description = "List, add, or remove persistent reminders stored in Yue Profile & Memory.",
+                        props = JSONObject()
+                            .put("action", prop("STRING", "One of: list, add, remove, complete"))
+                            .put("text", prop("STRING", "Reminder text to add, complete, or match for removal")),
+                        required = listOf("action")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "run_routine",
+                        description = "Execute one of the user's saved Yue routines such as Good morning.",
+                        props = JSONObject()
+                            .put("routine_name", prop("STRING", "Routine name or id to execute")),
+                        required = listOf("routine_name")
+                    )
+                )
 
             setup.put("tools", JSONArray().put(JSONObject().put("functionDeclarations", decls)))
         }

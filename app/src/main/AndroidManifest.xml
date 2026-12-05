@@ -6,16 +6,27 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Android 11+ package visibility for Jarvis Phone Agent actions -->
+    <!-- Android 11+ package visibility for Music, Browser, Phone Agent & Communication intents -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        </intent>
+        <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="spotify" />
         </intent>
         <intent>
             <action android:name="android.intent.action.DIAL" />
@@ -39,14 +50,18 @@
         <intent>
             <action android:name="android.intent.action.SET_TIMER" />
         </intent>
+        <package android:name="com.spotify.music" />
+        <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.apple.android.music" />
     </queries>
 
     <application
         android:allowBackup="true"
         android:hardwareAccelerated="true"
-        android:icon="@drawable/ic_app_icon"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:roundIcon="@drawable/ic_app_icon"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.UaCompanion">
 
@@ -61,11 +76,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Foreground service required for Android 14+ MediaProjection Screen Reading & Background Assistant -->
+        <service
+            android:name=".YueAgentForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" />
+
         <!-- Autonomous In-App Screen Inspection & Gesture Control -->
         <service
             android:name=".YueAccessibilityService"
             android:exported="true"
-            android:label="Yue Jarvis Phone Agent"
+            android:label="Yue Screen Agent"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -75,11 +96,11 @@
                 android:resource="@xml/yue_accessibility_service" />
         </service>
 
-        <!-- Live Notification Reader for Emails, WhatsApp & App Alerts -->
+        <!-- Live Notification & Active Media Session Reader -->
         <service
             android:name=".YueNotificationListener"
             android:exported="true"
-            android:label="Yue Inbox &amp; Notification Reader"
+            android:label="Yue Notification &amp; Media Reader"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

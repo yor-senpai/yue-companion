@@ -1,17 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_dark">#07060C</color>
-    <color name="surface_panel">#D9120E1D</color>
-    <color name="surface_card">#171226</color>
-    <color name="surface_card_selected">#2A183B</color>
+    <!-- Rox-inspired Deep Emerald Dark Palette -->
+    <color name="bg_dark">#030907</color>
+    <color name="bg_emerald_mist">#0A2A1E</color>
+    <color name="surface_panel">#CC0B1813</color>
+    <color name="surface_glass">#1EFFFFFF</color>
+    <color name="surface_card">#BF0D1F18</color>
+    <color name="surface_card_selected">#E6123326</color>
+
+    <!-- Primary Emerald & Cyan Glows -->
+    <color name="accent_emerald">#10B981</color>
+    <color name="accent_teal">#2DD4BF</color>
+    <color name="accent_mint">#6EE7B7</color>
+    <color name="accent_cyan">#22D3EE</color>
     <color name="accent_purple">#A855F7</color>
     <color name="accent_pink">#EC4899</color>
     <color name="accent_rose">#F472B6</color>
-    <color name="accent_cyan">#22D3EE</color>
     <color name="accent_green">#10B981</color>
+    <color name="accent_amber">#F59E0B</color>
     <color name="accent_red">#EF4444</color>
-    <color name="text_primary">#F8F5FF</color>
-    <color name="text_secondary">#B2A8D4</color>
-    <color name="stroke_subtle">#2EE879F9</color>
-    <color name="stroke_active">#CCEC4899</color>
+
+    <!-- Typography & Borders -->
+    <color name="text_primary">#F2FBF7</color>
+    <color name="text_secondary">#99C4B4</color>
+    <color name="text_muted">#6E9688</color>
+    <color name="stroke_subtle">#2E6EE7B7</color>
+    <color name="stroke_glass">#29FFFFFF</color>
+    <color name="stroke_active">#CC2DD4BF</color>
 </resources>

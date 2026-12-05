@@ -123,16 +123,26 @@ class PhoneAgentExecutor(
     private val context: Context,
     private val prefs: Prefs,
     private val memoryRepository: MemoryRepository,
-    private val connectedAppsRepository: ConnectedAppsRepository
+    private val connectedAppsRepository: ConnectedAppsRepository,
+    private val musicExecutionEngine: MusicExecutionEngine = MusicExecutionEngine(context, prefs),
+    private val profileDataManager: ProfileDataManager = ProfileDataManager(prefs),
+    private val confirmSensitiveAction: ((summary: String) -> Boolean)? = null
 ) {
 
     fun countLauncherApps(): Int = queryInstalledLauncherApps().size
 
+    fun musicStatusSummary(): String = musicExecutionEngine.lastVerificationSummary
+
     fun executeTool(name: String, args: JSONObject): AgentActionResult {
-        return when (name) {
+        val result = when (name) {
             "open_app" -> handleOpenApp(args.optString("app_name", ""))
             "list_installed_apps" -> handleListInstalledApps(args.optString("filter", ""))
             "read_screen" -> handleReadScreen()
+            "analyze_screen_vision" -> ScreenCaptureManager.captureAndAnalyze(
+                context = context,
+                prefs = prefs,
+                question = args.optString("question", "")
+            )
             "tap_screen_element" -> handleTapElement(args.optString("target", ""))
             "tap_coordinates" -> handleTapCoordinates(args.optInt("x", 0), args.optInt("y", 0))
             "type_text_on_screen" -> handleTypeOnScreen(
@@ -141,12 +151,22 @@ class PhoneAgentExecutor(
             )
             "scroll_screen" -> handleScrollScreen(args.optString("direction", "down"))
             "press_system_button" -> handleSystemButton(args.optString("action", "back"))
+            "play_music" -> musicExecutionEngine.playMusic(
+                query = args.optString("query", ""),
+                title = args.optString("title", ""),
+                artist = args.optString("artist", ""),
+                appPreference = args.optString("app_preference", "")
+            )
+            "control_music" -> musicExecutionEngine.controlMusic(
+                command = args.optString("command", "status"),
+                value = args.optInt("value", -1)
+            )
             "check_emails" -> handleCheckEmails(
                 query = args.optString("query", ""),
                 maxResults = args.optInt("max_results", 8)
             )
             "read_email_detail" -> handleReadEmailDetail(args.optString("message_id", ""))
-            "send_email" -> handleSendEmail(
+            "send_email" -> handleSendEmailGuarded(
                 to = args.optString("to", ""),
                 subject = args.optString("subject", ""),
                 body = args.optString("body", "")
@@ -174,6 +194,11 @@ class PhoneAgentExecutor(
                 subject = args.optString("subject", ""),
                 message = args.optString("message", "")
             )
+            "manage_reminders" -> handleManageReminders(
+                action = args.optString("action", "list"),
+                text = args.optString("text", "")
+            )
+            "run_routine" -> handleRunRoutine(args.optString("routine_name", ""))
             "write_note_to_folder" -> handleWriteNote(
                 filename = args.optString("filename", "yue_notes.md"),
                 title = args.optString("title", ""),
@@ -185,6 +210,58 @@ class PhoneAgentExecutor(
             "copy_to_clipboard" -> handleCopyToClipboard(args.optString("text", ""))
             else -> AgentActionResult(false, "APPS", "Unknown tool: $name", "Unknown tool: $name")
         }
+        prefs.appendActionLog(name, result.badgeText)
+        return result
+    }
+
+    private fun handleSendEmailGuarded(to: String, subject: String, body: String): AgentActionResult {
+        if (prefs.requireSensitiveConfirmation && confirmSensitiveAction != null) {
+            val approved = confirmSensitiveAction.invoke("Send email to $to\nSubject: $subject")
+            if (!approved) {
+                return AgentActionResult(false, "COMM", "Cancelled", "User declined sending email.")
+            }
+        }
+        return handleSendEmail(to, subject, body)
+    }
+
+    private fun handleManageReminders(action: String, text: String): AgentActionResult {
+        return when (action.trim().lowercase(Locale.US)) {
+            "add" -> {
+                val added = profileDataManager.addReminder(text)
+                    ?: return AgentActionResult(false, "NOTES", "Empty reminder", "Reminder text was empty.")
+                AgentActionResult(true, "NOTES", "Reminder added", "Added reminder: ${added.text}")
+            }
+            "complete", "done" -> {
+                val count = profileDataManager.completeMatchingReminder(text)
+                AgentActionResult(count > 0, "NOTES", "Completed ($count)", "Marked $count reminder(s) completed.")
+            }
+            "remove", "delete" -> {
+                val count = profileDataManager.removeMatchingReminder(text)
+                AgentActionResult(count > 0, "NOTES", "Removed ($count)", "Removed $count reminder(s).")
+            }
+            else -> {
+                val all = profileDataManager.getReminders()
+                val msg = if (all.isEmpty()) "No reminders saved."
+                else all.joinToString("\n") { "${if (it.completed) "[x]" else "[ ]"} ${it.text}" }
+                AgentActionResult(true, "NOTES", "${all.size} reminders", msg)
+            }
+        }
+    }
+
+    private fun handleRunRoutine(routineName: String): AgentActionResult {
+        val routine = profileDataManager.findRoutine(routineName)
+            ?: return AgentActionResult(
+                false,
+                "BRAIN",
+                "Routine not found",
+                "No routine matching '$routineName'. Available: ${profileDataManager.getRoutines().joinToString { it.title }}"
+            )
+        return AgentActionResult(
+            true,
+            "BRAIN",
+            "Routine: ${routine.title}",
+            "Executing routine '${routine.title}' steps (${routine.steps}). Call matching tools step by step (e.g. web_search, check_emails, read_notes_from_folder) and summarize results for the user."
+        )
     }
 
     // ── Autonomous Accessibility Screen Control ──
@@ -193,14 +270,21 @@ class PhoneAgentExecutor(
         return YueAccessibilityService.instance
     }
 
+    private fun isSensitiveTarget(target: String): Boolean {
+        val t = target.lowercase(Locale.US)
+        return listOf("pay", "purchase", "buy", "confirm", "delete", "transfer", "submit", "send")
+            .any { t.contains(it) }
+    }
+
     private fun handleReadScreen(): AgentActionResult {
         val svc = requireAccessibilityService()
             ?: return AgentActionResult(
                 false,
                 "APPS",
                 "Accessibility Off",
-                "Yue Accessibility Agent is disabled. Tell the user to open 'Connect Apps' (top bar grid icon) and enable 'Yue Jarvis Phone Agent' in Android Accessibility Settings."
+                "Screen Control Accessibility is disabled. Ask the user to enable 'Screen control' in the top-right Settings menu."
             )
+        YueAccessibilityService.notifyStep("Reading visible UI")
         val summary = svc.inspectScreenSummary()
         return AgentActionResult(true, "APPS", "Inspected Screen", summary)
     }
@@ -211,36 +295,47 @@ class PhoneAgentExecutor(
                 false,
                 "APPS",
                 "Accessibility Off",
-                "Yue Accessibility Agent is disabled. Tell user to enable it under Connect Apps."
+                "Screen Control Accessibility is disabled. Tell user to enable 'Screen control' in Settings."
             )
+        if (prefs.requireSensitiveConfirmation && isSensitiveTarget(target) && confirmSensitiveAction != null) {
+            val approved = confirmSensitiveAction.invoke("Allow Yue to tap sensitive control: \"$target\"?")
+            if (!approved) {
+                return AgentActionResult(false, "APPS", "Blocked tap", "User declined tapping '$target'.")
+            }
+        }
+        YueAccessibilityService.notifyStep("Tap: $target")
         val (ok, msg) = svc.clickByTarget(target)
         return AgentActionResult(ok, "APPS", if (ok) "Tapped $target" else "Tap failed", msg)
     }
 
     private fun handleTapCoordinates(x: Int, y: Int): AgentActionResult {
         val svc = requireAccessibilityService()
-            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Yue Accessibility Agent first.")
+            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Screen Control first.")
+        YueAccessibilityService.notifyStep("Tap ($x,$y)")
         val ok = svc.tapAt(x.toFloat(), y.toFloat())
         return AgentActionResult(ok, "APPS", "Tapped ($x,$y)", if (ok) "Tapped ($x,$y)." else "Gesture rejected.")
     }
 
     private fun handleTypeOnScreen(text: String, fieldHint: String): AgentActionResult {
         val svc = requireAccessibilityService()
-            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Yue Accessibility Agent first.")
+            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Screen Control first.")
+        YueAccessibilityService.notifyStep("Typing text")
         val (ok, msg) = svc.typeIntoField(fieldHint, text)
         return AgentActionResult(ok, "APPS", if (ok) "Typed text" else "Type failed", msg)
     }
 
     private fun handleScrollScreen(direction: String): AgentActionResult {
         val svc = requireAccessibilityService()
-            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Yue Accessibility Agent first.")
+            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Screen Control first.")
+        YueAccessibilityService.notifyStep("Scrolling $direction")
         val (ok, msg) = svc.scrollScreen(direction)
         return AgentActionResult(ok, "APPS", "Scroll $direction", msg)
     }
 
     private fun handleSystemButton(action: String): AgentActionResult {
         val svc = requireAccessibilityService()
-            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Yue Accessibility Agent first.")
+            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Screen Control first.")
+        YueAccessibilityService.notifyStep("Nav: $action")
         val (ok, msg) = svc.performSystemAction(action)
         return AgentActionResult(ok, "APPS", "Nav: $action", msg)
     }

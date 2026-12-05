@@ -466,4 +466,17 @@ object FirebaseBackend {
             }
         }
     }
+
+    suspend fun deleteCurrentAccount(context: Context, prefs: Prefs): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            try {
+                val user = currentUser(context, prefs)
+                    ?: return@withContext Result.failure(IllegalStateException("Not signed in"))
+                user.delete().await()
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
 }

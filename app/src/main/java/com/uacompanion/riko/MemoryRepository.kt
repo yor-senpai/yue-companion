@@ -331,29 +331,48 @@ class MemoryRepository(
         val folderLabel = prefs.localMemoryFolderLabel.ifBlank { "Internal notes fallback" }
         val accState = if (YueAccessibilityService.isEnabled(context)) "Enabled" else "Off"
         val notifState = if (YueNotificationListener.isEnabled(context)) "Enabled" else "Off"
+        val screenReadState = if (prefs.screenReadingEnabled && ScreenCaptureManager.hasConsent) "Enabled" else "Off"
         val gmailState = if (prefs.gmailAccessToken.isNotBlank()) "Authorized" else "Not linked"
         val connectorCount = ConnectedAppsHelper.parseConnectors(prefs.connectedAppsJson).size
+        val fullName = listOf(prefs.firstName, prefs.lastName).filter { it.isNotBlank() }.joinToString(" ")
+        val alwaysMem = prefs.alwaysRememberedMemory
+        val reminders = ProfileDataHelper.parseReminders(prefs.remindersJson).filter { !it.completed }.take(8)
+        val routines = ProfileDataHelper.parseRoutines(prefs.routinesJson).take(6)
 
         return buildString {
             append(basePrompt.trim())
-            append("\n\n[ACTIVE JARVIS AGENT MODE: ${activeMode.title}]")
+            append("\n\n[ACTIVE AGENT MODE: ${activeMode.title}]")
             append("\n${activeMode.promptDirective}")
             append("\nNotes & Memory Folder: $folderLabel")
-            append("\nPhone Agent Links: Accessibility=$accState | Notifications=$notifState | Gmail=$gmailState | External Connectors=$connectorCount")
-            append("\n\n[YUE PERSONAL MEMORY BRAIN]")
+            append("\nPhone Agent Links: ScreenRead=$screenReadState | Accessibility=$accState | Notifications=$notifState | Gmail=$gmailState | Connectors=$connectorCount")
+            append("\n\n[USER PROFILE & MEMORY]")
+            if (fullName.isNotBlank()) {
+                append("\nUser profile name: $fullName")
+            }
             if (user != null) {
                 val acctName = user.displayName ?: ""
                 val email = user.email ?: ""
                 if (acctName.isNotBlank() || email.isNotBlank()) {
-                    append("\nSigned-in user: $acctName ($email)".trim())
+                    append("\nSigned-in account: $acctName ($email)".trim())
                 }
             }
+            if (alwaysMem.isNotBlank()) {
+                append("\nAlways remembered profile notes:\n$alwaysMem")
+            }
+            if (reminders.isNotEmpty()) {
+                append("\nActive Reminders:")
+                reminders.forEach { r -> append("\n- ${r.text}") }
+            }
+            if (routines.isNotEmpty()) {
+                append("\nSaved Routines:")
+                routines.forEach { rt -> append("\n- ${rt.title}: ${rt.steps}") }
+            }
             if (snapshot.isNotEmpty()) {
-                append("\nRemembered user facts & workflow (always use naturally and personalize responses):")
+                append("\nRemembered user facts & workflow:")
                 for (item in snapshot) {
                     append("\n- [${item.category}] ${item.content}")
                 }
-            } else {
+            } else if (alwaysMem.isBlank()) {
                 append("\nNo personal facts saved yet. When the user tells you their name, how they work, or asks you to remember anything, call save_memory immediately.")
             }
         }

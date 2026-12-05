@@ -2,350 +2,500 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:padding="16dp">
+    android:background="@color/bg_dark">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:orientation="vertical"
+        android:padding="16dp">
 
-        <!-- 0. ACCOUNT, FIREBASE & YUE BRAIN -->
+        <!-- 1. Colour / Appearance -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="0. Google Account, Firebase &amp; Yue Brain"
-            android:textColor="@color/accent_pink"
-            android:textSize="14sp"
+            android:text="1. Colour &amp; Appearance"
+            android:textColor="@color/accent_mint"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/tvAccountStatus"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Account: Not signed in"
-            android:textColor="@color/text_primary"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/tvFirebaseStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="Firebase Backend: Not linked"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/tvMemoryFolderStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="Local Memory &amp; Notes Folder: Not selected"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/tvMemoryStats"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="Brain Memories: 0 stored"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
             android:orientation="horizontal">
 
             <Button
-                android:id="@+id/btnGoogleSignIn"
-                style="@style/Widget.Material3.Button.TonalButton"
+                android:id="@+id/btnThemeEmerald"
+                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginEnd="4dp"
                 android:layout_weight="1"
-                android:text="Google Sign-In"
+                android:background="@drawable/bg_rox_glass_pill"
+                android:text="Emerald"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
                 android:textSize="11sp" />
 
             <Button
-                android:id="@+id/btnEmailAuth"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:id="@+id/btnThemeCyan"
+                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="4dp"
                 android:layout_weight="1"
-                android:text="Email Login/SignUp"
+                android:background="@drawable/bg_rox_glass_pill"
+                android:text="Cyan"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnThemeViolet"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_rox_glass_pill"
+                android:text="Violet"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnThemeRose"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_rox_glass_pill"
+                android:text="Rose"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
                 android:textSize="11sp" />
         </LinearLayout>
 
+        <!-- 2–8. Device Intelligence, Permissions & Background Services -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="2–8. Device Intelligence &amp; Permissions"
+            android:textColor="@color/accent_mint"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:orientation="horizontal">
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_rox_glass_card"
+            android:orientation="vertical"
+            android:padding="12dp">
 
-            <Button
-                android:id="@+id/btnImportGoogleServices"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swSetScreenReading"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Link google-services.json"
+                android:text="2. Screen Reading (MediaProjection + OCR)"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swSetScreenControl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="3. Screen Control (Tap, Type &amp; Scroll)"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swSetHeyYue"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="4. Hey Yue (Assistant Wake Readiness)"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swSetBackgroundAssistant"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="5. Background Assistant Bubble &amp; Call Assistant"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swSetNotificationAccess"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="6. Notification Access (Alerts &amp; Music Verification)"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swSetSensitiveConfirm"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Confirm Sensitive Actions (Pay / Send / Delete)"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvPermissionsSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="7. Mic: Checking… | 8. Accessibility: Checking…"
+                android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
 
-            <Button
-                android:id="@+id/btnSelectMemoryFolder"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:text="Select Memory Folder"
-                android:textSize="11sp" />
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnGrantMicPermission"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_rox_glass_pill"
+                    android:text="Mic Permission"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnOpenAccessibilitySettings"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_rox_glass_pill"
+                    android:text="Accessibility Settings"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+            </LinearLayout>
         </LinearLayout>
 
-        <LinearLayout
-            android:layout_width="match_parent"
+        <!-- 9. Voice Settings -->
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/btnViewMemories"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="View / Edit Brain"
-                android:textSize="11sp" />
-
-            <Button
-                android:id="@+id/btnSyncMemoryNow"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:text="Sync Memory"
-                android:textSize="11sp" />
-        </LinearLayout>
+            android:layout_marginTop="16dp"
+            android:text="9. Voice Settings &amp; WebSocket Pipeline"
+            android:textColor="@color/accent_mint"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:orientation="horizontal">
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_rox_glass_card"
+            android:orientation="vertical"
+            android:padding="12dp">
 
-            <Button
-                android:id="@+id/btnBackupBrainCloud"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Upload Markdown to Storage"
-                android:textSize="11sp" />
-
-            <Button
-                android:id="@+id/btnSignOut"
-                style="@style/Widget.Material3.Button.TextButton"
+            <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Sign Out"
+                android:text="Gemini API Key"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <EditText
+                android:id="@+id/etApiKey"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_rox_input"
+                android:hint="AIza..."
+                android:inputType="textPassword"
+                android:paddingHorizontal="10dp"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_muted"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Gemini Live Model"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <Spinner
+                android:id="@+id/spModel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Voice Persona"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <Spinner
+                android:id="@+id/spVoice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp" />
+
+            <EditText
+                android:id="@+id/etSystemPrompt"
+                android:layout_width="match_parent"
+                android:layout_height="84dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_rox_input"
+                android:gravity="top|start"
+                android:padding="8dp"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swPushToTalk"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Push-to-Talk Mode (Hold Mic)"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swV1MinimalVoice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Pure V1 Voice Setup (No tool schemas)"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnResetPrompt"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="match_parent"
+                android:layout_height="34dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/bg_rox_glass_pill"
+                android:text="Reset Default Yue Identity Prompt"
+                android:textAllCaps="false"
+                android:textColor="@color/accent_mint"
                 android:textSize="11sp" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/tvSigningSha1"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:text="Signing SHA-1: Loading…"
-            android:textColor="@color/text_secondary"
-            android:textIsSelectable="true"
-            android:textSize="10sp" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="10dp"
-            android:background="#26FFFFFF" />
-
-        <!-- 1. AI & GEMINI -->
+        <!-- 10. Avatar Settings (Optional Modular 3D VRM) -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="1. AI &amp; Gemini"
-            android:textColor="@color/accent_pink"
-            android:textSize="14sp"
+            android:layout_marginTop="16dp"
+            android:text="10. Avatar Settings (Optional Modular VRM)"
+            android:textColor="@color/accent_mint"
+            android:textSize="13sp"
             android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Gemini API Key"
-            android:textColor="@color/text_primary"
-            android:textSize="12sp" />
-
-        <EditText
-            android:id="@+id/etApiKey"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="AIza..."
-            android:inputType="textPassword"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Gemini Live Model"
-            android:textColor="@color/text_primary"
-            android:textSize="12sp" />
-
-        <Spinner
-            android:id="@+id/spModel"
-            android:layout_width="match_parent"
-            android:layout_height="42dp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Yue Jarvis System Prompt (Identity &amp; Tool Persona)"
-            android:textColor="@color/text_primary"
-            android:textSize="12sp" />
-
-        <EditText
-            android:id="@+id/etSystemPrompt"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="top|start"
-            android:inputType="textMultiLine"
-            android:maxLines="5"
-            android:minLines="3"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <Button
-            android:id="@+id/btnResetPrompt"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Reset Default Yue Jarvis Prompt" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="10dp"
-            android:background="#26FFFFFF" />
-
-        <!-- 2. VOICE & AUDIO -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="2. Voice &amp; Audio"
-            android:textColor="@color/accent_pink"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Yue Voice (Gemini Native Audio)"
-            android:textColor="@color/text_primary"
-            android:textSize="12sp" />
-
-        <Spinner
-            android:id="@+id/spVoice"
-            android:layout_width="match_parent"
-            android:layout_height="42dp" />
-
-        <com.google.android.material.switchmaterial.SwitchMaterial
-            android:id="@+id/swPushToTalk"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Push-to-Talk Mode (Hold Mic to Speak)"
-            android:textColor="@color/text_primary" />
-
-        <TextView
-            android:id="@+id/tvAudioPipelineStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Input: 16kHz PCM • Output: 24kHz PCM"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="10dp"
-            android:background="#26FFFFFF" />
-
-        <!-- 3. JARVIS PHONE AGENT & CONNECTED APPS -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="3. Jarvis Autonomous Agent &amp; Connected Apps"
-            android:textColor="@color/accent_pink"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvAgentCapabilities"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:lineSpacingMultiplier="1.2"
-            android:text="Tools: In-App Screen Control (Accessibility), Gmail Inbox/Send, Notifications, App Launcher, Web/URLs, Alarms/Timers, Dial/SMS/WhatsApp, Folder Notes, Webhooks."
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_rox_glass_card"
+            android:orientation="vertical"
+            android:padding="12dp">
 
-            <Button
-                android:id="@+id/btnOpenConnectApps"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swEnableVrmAvatar"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Connect Apps &amp; Gmail"
+                android:text="Enable 3D VRM Avatar Renderer"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvVrmStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Using lightweight Rox Orb (0 MB VRM RAM)"
+                android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
 
-            <Button
-                android:id="@+id/btnInspectPhoneApps"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
+            <Spinner
+                android:id="@+id/spVrmQuality"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:text="Test Device Status"
-                android:textSize="11sp" />
+                android:layout_marginTop="6dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnImportVrm"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_rox_glass_pill"
+                    android:text="Import .vrm"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnResetDefaultVrm"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_rox_glass_pill"
+                    android:text="Default Yue VRM"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+            </LinearLayout>
         </LinearLayout>
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="10dp"
-            android:background="#26FFFFFF" />
-
-        <!-- 4. DIAGNOSTIC DASHBOARD & CRASH LOG -->
+        <!-- 11. Backend Connection, Cloud, Folder & Connected Apps -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="4. Diagnostic Dashboard &amp; Crash Log"
-            android:textColor="@color/accent_pink"
-            android:textSize="14sp"
+            android:layout_marginTop="16dp"
+            android:text="11. Backend Connection &amp; Cloud Storage"
+            android:textColor="@color/accent_mint"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_rox_glass_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:id="@+id/tvFirebaseStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Firebase: Checking…"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/tvMemoryFolderStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Folder: Not selected"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <EditText
+                android:id="@+id/etBackendUrl"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_rox_input"
+                android:hint="Optional External Backend URL (https://...)"
+                android:inputType="textUri"
+                android:paddingHorizontal="10dp"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_muted"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnImportGoogleServices"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_rox_glass_pill"
+                    android:text="Pick google-services"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnSelectMemoryFolder"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_rox_glass_pill"
+                    android:text="Select Folder"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnOpenConnectApps"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_rox_glass_pill"
+                    android:text="Gmail &amp; Webhooks"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent_mint"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnTestBackendHealth"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_rox_glass_pill"
+                    android:text="Check Backend"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvSigningSha1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="SHA-1: —"
+                android:textColor="@color/text_muted"
+                android:textIsSelectable="true"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <!-- 12. Complete Diagnostics & Self Test -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="12. Complete Diagnostics &amp; Action Logs"
+            android:textColor="@color/accent_mint"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
@@ -353,29 +503,44 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:background="@drawable/bg_rox_glass_card"
             android:fontFamily="monospace"
-            android:lineSpacingMultiplier="1.15"
+            android:padding="10dp"
+            android:text="Diagnostics ready."
             android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
+            android:textIsSelectable="true"
+            android:textSize="10sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal">
 
             <Button
                 android:id="@+id/btnRefreshDiagnostics"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Refresh Telemetry" />
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_rox_glass_pill"
+                android:text="Self Test"
+                android:textAllCaps="false"
+                android:textColor="@color/accent_mint"
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btnClearCrashes"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Clear Crash Log" />
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_rox_glass_pill"
+                android:text="Clear Logs"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

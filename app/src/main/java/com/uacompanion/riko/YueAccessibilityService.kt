@@ -57,6 +57,7 @@ class YueAccessibilityService : AccessibilityService() {
     }
 
     fun clickByTarget(query: String): Pair<Boolean, String> {
+        if (automationCancelled) return false to "Screen automation stopped by user."
         val clean = query.trim()
         if (clean.isBlank()) return false to "Empty target query"
         val root = rootInActiveWindow ?: return false to "No active window"
@@ -127,6 +128,7 @@ class YueAccessibilityService : AccessibilityService() {
     }
 
     fun tapAt(x: Float, y: Float): Boolean {
+        if (automationCancelled) return false
         val path = Path().apply { moveTo(x.coerceAtLeast(1f), y.coerceAtLeast(1f)) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
@@ -272,6 +274,35 @@ class YueAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: YueAccessibilityService? = null
             private set
+
+        @Volatile
+        var automationCancelled: Boolean = false
+            private set
+
+        @Volatile
+        var currentAutomationStep: String = ""
+            private set
+
+        @Volatile
+        var onAutomationStateChanged: ((Boolean, String) -> Unit)? = null
+
+        fun notifyStep(step: String) {
+            automationCancelled = false
+            currentAutomationStep = step
+            onAutomationStateChanged?.invoke(true, step)
+        }
+
+        fun stopAutomation() {
+            automationCancelled = true
+            currentAutomationStep = "Stopped"
+            onAutomationStateChanged?.invoke(false, "Stopped by user")
+        }
+
+        fun resumeAutomation() {
+            automationCancelled = false
+            currentAutomationStep = ""
+            onAutomationStateChanged?.invoke(false, "")
+        }
 
         fun isEnabled(context: Context): Boolean {
             if (instance != null) return true

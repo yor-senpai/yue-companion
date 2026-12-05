@@ -4,21 +4,20 @@ import android.animation.TimeAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
-import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
- * 60+ FPS pure Canvas holographic Jarvis Particle Orb & Connected Nodes core.
- * Reacts smoothly to voice amplitude, connection state, and executed phone agent actions
- * without any WebView or 3D engine overhead.
+ * 60+ FPS Canvas renderer producing the Rox-inspired luminous 3D glass sphere orb
+ * with ambient emerald/accent atmospheric backdrop and smooth transitions across
+ * all VoiceSessionState values.
  */
 class JarvisOrbView @JvmOverloads constructor(
     context: Context,
@@ -29,46 +28,22 @@ class JarvisOrbView @JvmOverloads constructor(
     enum class OrbState {
         IDLE,
         CONNECTING,
+        CONNECTED,
         LISTENING,
+        PROCESSING,
         SPEAKING,
-        EXECUTING
+        RECONNECTING,
+        ERROR
     }
 
-    private data class FibParticle(
-        val x: Float,
-        val y: Float,
-        val z: Float,
-        val seed: Float,
-        val isPrimaryPink: Boolean
-    )
-
-    private data class OrbitNode(
-        val key: String,
-        val label: String,
-        val baseAngleDeg: Float
-    )
-
-    private val particles: List<FibParticle> = buildSphereParticles(170)
-    private val orbitNodes = listOf(
-        OrbitNode("APPS", "Apps", -60f),
-        OrbitNode("WEB", "Web", 0f),
-        OrbitNode("NOTES", "Notes", 60f),
-        OrbitNode("CLOCK", "Clock", 120f),
-        OrbitNode("COMM", "Comm", 180f),
-        OrbitNode("BRAIN", "Brain", 240f)
-    )
-
     private var state: OrbState = OrbState.IDLE
+    private var themePreset: RoxThemePreset = RoxThemePreset.EMERALD
     private var targetAmplitude: Float = 0f
     private var smoothAmplitude: Float = 0f
-    private var activeNodeKey: String = ""
-    private var activeNodeUntilMs: Long = 0L
 
-    private var rotationAngle = 0f
-    private var ringAngle = 0f
     private var pulsePhase = 0f
+    private var shimmerAngle = 0f
 
-    // FPS tracking for diagnostic dashboard
     private var frameCount = 0
     private var fpsWindowStartNs = 0L
     @Volatile
@@ -78,40 +53,28 @@ class JarvisOrbView @JvmOverloads constructor(
     private var isPaused = false
     private val animator = TimeAnimator()
 
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
-    private val dashedRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        pathEffect = DashPathEffect(floatArrayOf(12f, 16f), 0f)
-    }
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val spherePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
-    private val nodeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-    private val nodeLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-    }
+    private val innerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val specPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val specPillRect = RectF()
 
-    private var lastWidth = 0
-    private var lastHeight = 0
-    private var outerAuraShader: RadialGradient? = null
-
-    private val colorPink = Color.parseColor("#EC4899")
-    private val colorPurple = Color.parseColor("#A855F7")
-    private val colorRose = Color.parseColor("#F9A8D4")
-    private val colorCyan = Color.parseColor("#22D3EE")
-    private val colorGreen = Color.parseColor("#10B981")
+    private var cachedW = 0
+    private var cachedH = 0
+    private var cachedTheme: RoxThemePreset? = null
 
     init {
         setLayerType(LAYER_TYPE_HARDWARE, null)
         animator.setTimeListener { _, _, deltaMs ->
             if (isPaused) return@setTimeListener
-            val dt = (deltaMs.coerceIn(1L, 50L)) / 1000f
+            val dt = deltaMs.coerceIn(1L, 50L) / 1000f
             updateSimulation(dt)
             invalidate()
         }
@@ -141,55 +104,70 @@ class JarvisOrbView @JvmOverloads constructor(
         }
     }
 
-    fun setOrbState(newState: OrbState) {
-        state = newState
+    fun setThemePreset(preset: RoxThemePreset) {
+        if (themePreset != preset) {
+            themePreset = preset
+            cachedTheme = null
+            invalidate()
+        }
+    }
+
+    fun setSessionState(sessionState: VoiceSessionState) {
+        state = when (sessionState) {
+            VoiceSessionState.IDLE -> OrbState.IDLE
+            VoiceSessionState.CONNECTING -> OrbState.CONNECTING
+            VoiceSessionState.CONNECTED -> OrbState.CONNECTED
+            VoiceSessionState.LISTENING -> OrbState.LISTENING
+            VoiceSessionState.PROCESSING -> OrbState.PROCESSING
+            VoiceSessionState.SPEAKING -> OrbState.SPEAKING
+            VoiceSessionState.RECONNECTING -> OrbState.RECONNECTING
+            VoiceSessionState.ERROR -> OrbState.ERROR
+        }
     }
 
     fun setVoiceLevel(level: Float) {
         targetAmplitude = level.coerceIn(0f, 1f)
     }
 
-    fun pulseNode(nodeKey: String, durationMs: Long = 2600L) {
-        activeNodeKey = nodeKey.uppercase()
-        activeNodeUntilMs = android.os.SystemClock.uptimeMillis() + durationMs
-    }
-
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w != lastWidth || h != lastHeight) {
-            lastWidth = w
-            lastHeight = h
-            val cx = w * 0.5f
-            val cy = h * 0.45f
-            val radius = (minOf(w, h) * 0.46f).coerceAtLeast(120f)
-            outerAuraShader = RadialGradient(
-                cx,
-                cy,
-                radius,
-                intArrayOf(
-                    Color.argb(95, 236, 72, 153),
-                    Color.argb(46, 168, 85, 247),
-                    Color.argb(0, 7, 6, 12)
-                ),
-                floatArrayOf(0f, 0.46f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            glowPaint.shader = outerAuraShader
-        }
+        rebuildBackgroundShaders(w, h)
+    }
+
+    private fun rebuildBackgroundShaders(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        cachedW = w
+        cachedH = h
+        cachedTheme = themePreset
+
+        val cx = w * 0.5f
+        val cy = h * 0.45f
+        val dark = themePreset.bgTopColor
+        val mist = themePreset.bgGlowColor
+
+        bgPaint.shader = RadialGradient(
+            cx,
+            cy,
+            maxOf(w, h) * 0.78f,
+            intArrayOf(mist, interpolateColor(mist, dark, 0.72f), dark),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
     }
 
     private fun updateSimulation(dt: Float) {
-        smoothAmplitude += (targetAmplitude - smoothAmplitude) * (dt * 12f).coerceAtMost(1f)
-        val spinSpeed = when (state) {
-            OrbState.IDLE -> 0.36f
-            OrbState.CONNECTING -> 1.45f
-            OrbState.LISTENING -> 0.72f
-            OrbState.SPEAKING -> 1.05f + smoothAmplitude * 0.9f
-            OrbState.EXECUTING -> 1.65f
+        smoothAmplitude += (targetAmplitude - smoothAmplitude) * (dt * 11f).coerceAtMost(1f)
+        val speed = when (state) {
+            OrbState.IDLE -> 1.3f
+            OrbState.CONNECTING, OrbState.RECONNECTING -> 2.8f
+            OrbState.CONNECTED -> 1.6f
+            OrbState.LISTENING -> 2.4f + smoothAmplitude * 2.2f
+            OrbState.PROCESSING -> 3.6f
+            OrbState.SPEAKING -> 3.0f + smoothAmplitude * 4.0f
+            OrbState.ERROR -> 1.8f
         }
-        rotationAngle += spinSpeed * dt
-        ringAngle += spinSpeed * 28f * dt
-        pulsePhase += dt * (2.1f + smoothAmplitude * 4.5f)
+        pulsePhase += dt * speed
+        shimmerAngle += dt * (speed * 0.5f)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -198,7 +176,11 @@ class JarvisOrbView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        // Update FPS telemetry
+        if (cachedW != width || cachedH != height || cachedTheme != themePreset) {
+            rebuildBackgroundShaders(width, height)
+        }
+
+        // FPS telemetry tracking
         frameCount++
         val nowNs = System.nanoTime()
         if (fpsWindowStartNs == 0L) fpsWindowStartNs = nowNs
@@ -209,140 +191,134 @@ class JarvisOrbView @JvmOverloads constructor(
             fpsWindowStartNs = nowNs
         }
 
+        // 1. Atmospheric emerald/theme radial background
+        canvas.drawRect(0f, 0f, w, h, bgPaint)
+
         val cx = w * 0.5f
         val cy = h * 0.45f
-        val minDim = minOf(w, h)
-        val baseOrbRadius = minDim * 0.21f
-        val orbitRadius = minDim * 0.36f
+        val baseRadius = minOf(w, h) * 0.255f
 
-        val breath = 0.03f * sin(pulsePhase)
-        val energyBoost = when (state) {
-            OrbState.SPEAKING -> 0.09f + smoothAmplitude * 0.22f
-            OrbState.LISTENING -> 0.05f + smoothAmplitude * 0.12f
-            OrbState.CONNECTING, OrbState.EXECUTING -> 0.08f
+        val breath = sin(pulsePhase) * 0.025f
+        val stateBoost = when (state) {
             OrbState.IDLE -> 0f
+            OrbState.CONNECTED -> 0.02f
+            OrbState.LISTENING -> 0.035f + smoothAmplitude * 0.085f
+            OrbState.SPEAKING -> 0.055f + smoothAmplitude * 0.135f
+            OrbState.PROCESSING -> 0.045f + sin(pulsePhase * 2f) * 0.02f
+            OrbState.CONNECTING, OrbState.RECONNECTING -> 0.03f
+            OrbState.ERROR -> -0.01f
         }
-        val activeRadius = baseOrbRadius * (1f + breath + energyBoost)
+        val radius = baseRadius * (1f + breath + stateBoost)
 
-        // 1. Ambient Cosmic Glow
-        canvas.drawCircle(cx, cy, minDim * 0.46f, glowPaint)
+        val primaryLight = when (state) {
+            OrbState.ERROR -> Color.parseColor("#FB7185")
+            OrbState.RECONNECTING -> Color.parseColor("#FBBF24")
+            else -> themePreset.orbCoreLight
+        }
+        val primaryMid = when (state) {
+            OrbState.ERROR -> Color.parseColor("#E11D48")
+            OrbState.RECONNECTING -> Color.parseColor("#D97706")
+            else -> themePreset.orbCoreMid
+        }
+        val primaryDeep = when (state) {
+            OrbState.ERROR -> Color.parseColor("#4C0519")
+            OrbState.RECONNECTING -> Color.parseColor("#451A03")
+            else -> themePreset.orbCoreDeep
+        }
 
-        // 2. Orbiting Satellite Agent Nodes (inspired by Jarvis connected apps hub)
-        val nowUptime = android.os.SystemClock.uptimeMillis()
-        val highlightedKey = if (nowUptime < activeNodeUntilMs) activeNodeKey else ""
+        // 2. Soft halo glow around sphere
+        val haloRadius = radius * (1.58f + smoothAmplitude * 0.24f)
+        auraPaint.shader = RadialGradient(
+            cx,
+            cy,
+            haloRadius,
+            intArrayOf(
+                withAlpha(primaryLight, if (state == OrbState.SPEAKING) 90 else 58),
+                withAlpha(primaryMid, 24),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0.38f, 0.72f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, haloRadius, auraPaint)
 
-        dashedRingPaint.color = Color.argb(55, 236, 72, 153)
-        dashedRingPaint.strokeWidth = 2f
+        // Concentric state rings during active Listening / Connecting / Speaking
+        if (state == OrbState.LISTENING || state == OrbState.SPEAKING || state == OrbState.CONNECTING) {
+            val ringExpand = (sin(pulsePhase) * 0.5f + 0.5f)
+            ringPaint.color = withAlpha(primaryLight, ((1f - ringExpand) * 65).toInt().coerceIn(10, 80))
+            ringPaint.strokeWidth = 2.5f
+            canvas.drawCircle(cx, cy, radius * (1.12f + ringExpand * 0.25f), ringPaint)
+        }
+
+        // 3. Main 3D shaded glossy sphere
+        val lightDx = if (state == OrbState.PROCESSING) cos(shimmerAngle) * 0.25f else -0.28f
+        val lightDy = if (state == OrbState.PROCESSING) sin(shimmerAngle) * 0.25f else -0.30f
+        spherePaint.shader = RadialGradient(
+            cx + radius * lightDx,
+            cy + radius * lightDy,
+            radius * 1.48f,
+            intArrayOf(
+                Color.WHITE,
+                primaryLight,
+                primaryMid,
+                primaryDeep
+            ),
+            floatArrayOf(0.0f, 0.14f, 0.58f, 1.0f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, radius, spherePaint)
+
+        // Subtle inner shadow at bottom-right rim for deep 3D glass curvature
+        innerGlowPaint.shader = LinearGradient(
+            cx - radius,
+            cy - radius,
+            cx + radius,
+            cy + radius,
+            Color.argb(35, 255, 255, 255),
+            Color.argb(120, 2, 10, 8),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, radius, innerGlowPaint)
+
+        // Crisp translucent outer glass rim stroke
+        rimPaint.color = withAlpha(primaryLight, 140)
+        rimPaint.strokeWidth = 2.6f
+        canvas.drawCircle(cx, cy, radius - 1.3f, rimPaint)
+
+        // 4. Signature crisp top-left glass specular highlight pill
         canvas.save()
-        canvas.rotate(ringAngle * 0.25f, cx, cy)
-        canvas.drawCircle(cx, cy, orbitRadius, dashedRingPaint)
+        canvas.rotate(-34f, cx - radius * 0.43f, cy - radius * 0.45f)
+        specPaint.shader = null
+        specPaint.color = Color.argb(225, 255, 255, 255)
+        val pillW = radius * 0.22f
+        val pillH = radius * 0.09f
+        val hx = cx - radius * 0.44f
+        val hy = cy - radius * 0.46f
+        specPillRect.set(hx - pillW * 0.5f, hy - pillH * 0.5f, hx + pillW * 0.5f, hy + pillH * 0.5f)
+        canvas.drawRoundRect(specPillRect, pillH, pillH, specPaint)
         canvas.restore()
 
-        val nodeRadius = (minDim * 0.022f).coerceIn(10f, 18f)
-        nodeLabelPaint.textSize = (minDim * 0.028f).coerceIn(22f, 30f)
-
-        for (node in orbitNodes) {
-            val rad = Math.toRadians((node.baseAngleDeg + ringAngle * 0.14f).toDouble())
-            val nx = cx + (orbitRadius * cos(rad)).toFloat()
-            val ny = cy + (orbitRadius * sin(rad)).toFloat()
-            val isNodeHot = node.key == highlightedKey ||
-                (state == OrbState.EXECUTING && node.key == "APPS")
-
-            linePaint.color = if (isNodeHot) Color.argb(190, 236, 72, 153) else Color.argb(40, 168, 85, 247)
-            linePaint.strokeWidth = if (isNodeHot) 3.5f else 1.5f
-            canvas.drawLine(cx, cy, nx, ny, linePaint)
-
-            nodeFillPaint.color = if (isNodeHot) colorPink else Color.argb(215, 28, 21, 46)
-            canvas.drawCircle(nx, ny, if (isNodeHot) nodeRadius * 1.25f else nodeRadius, nodeFillPaint)
-
-            ringPaint.color = if (isNodeHot) colorRose else Color.argb(110, 168, 85, 247)
-            ringPaint.strokeWidth = if (isNodeHot) 2.5f else 1.6f
-            canvas.drawCircle(nx, ny, if (isNodeHot) nodeRadius * 1.25f else nodeRadius, ringPaint)
-
-            nodeLabelPaint.color = if (isNodeHot) colorRose else Color.argb(175, 216, 208, 242)
-            canvas.drawText(node.label, nx, ny + nodeRadius + 24f, nodeLabelPaint)
-        }
-
-        // 3. Outer Gyroscope Arcs
-        val accentColor = when (state) {
-            OrbState.LISTENING -> colorGreen
-            OrbState.EXECUTING -> colorCyan
-            OrbState.CONNECTING -> colorPurple
-            OrbState.SPEAKING, OrbState.IDLE -> colorPink
-        }
-
-        ringPaint.color = Color.argb(95, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-        ringPaint.strokeWidth = 3f
-        canvas.drawCircle(cx, cy, activeRadius * 1.18f, ringPaint)
-
-        val sweepR = activeRadius * (1.28f + 0.08f * sin(pulsePhase * 1.7f))
-        ringPaint.color = Color.argb(55, 168, 85, 247)
-        ringPaint.strokeWidth = 2f
-        canvas.drawCircle(cx, cy, sweepR, ringPaint)
-
-        // 4. Holographic 3D Particle Sphere
-        val cosY = cos(rotationAngle)
-        val sinY = sin(rotationAngle)
-        val tiltX = 0.35f + 0.12f * sin(rotationAngle * 0.4f)
-        val cosX = cos(tiltX)
-        val sinX = sin(tiltX)
-        val dotBase = (minDim * 0.0052f).coerceIn(2.4f, 4.8f)
-
-        for (p in particles) {
-            // Rotate around Y then tilt slightly around X
-            val rx = p.x * cosY - p.z * sinY
-            val rz0 = p.x * sinY + p.z * cosY
-            val ry = p.y * cosX - rz0 * sinX
-            val rz = p.y * sinX + rz0 * cosX
-
-            // Audio-reactive surface wave ripple
-            val wave = 1f + (smoothAmplitude * 0.24f + 0.03f) * sin(pulsePhase * 2f + p.seed * 6.28f)
-            val perspective = 1f / (2.6f - rz * 0.75f)
-            val px = cx + rx * activeRadius * wave * perspective * 2.15f
-            val py = cy + ry * activeRadius * wave * perspective * 2.15f
-
-            val depthAlpha = ((rz + 1f) * 0.5f).coerceIn(0.18f, 1f)
-            val baseColor = when {
-                state == OrbState.LISTENING && p.seed > 0.72f -> colorGreen
-                state == OrbState.EXECUTING && p.seed > 0.65f -> colorCyan
-                p.isPrimaryPink -> colorPink
-                else -> colorPurple
-            }
-
-            particlePaint.color = Color.argb(
-                (depthAlpha * 235).toInt().coerceIn(35, 255),
-                Color.red(baseColor),
-                Color.green(baseColor),
-                Color.blue(baseColor)
-            )
-            val r = dotBase * (0.65f + depthAlpha * 0.85f + smoothAmplitude * 0.4f)
-            canvas.drawCircle(px, py, r, particlePaint)
-        }
-
-        // 5. Inner Neural Core Spark
-        nodeFillPaint.color = Color.argb((120 + (smoothAmplitude * 120).toInt()).coerceIn(90, 240), 249, 168, 212)
-        canvas.drawCircle(cx, cy, activeRadius * (0.14f + smoothAmplitude * 0.12f), nodeFillPaint)
+        // Secondary soft sheen
+        specPaint.color = Color.argb(46, 255, 255, 255)
+        canvas.drawCircle(cx - radius * 0.30f, cy - radius * 0.30f, radius * 0.24f, specPaint)
     }
 
-    private fun buildSphereParticles(count: Int): List<FibParticle> {
-        val list = ArrayList<FibParticle>(count)
-        val goldenAngle = (PI * (3.0 - sqrt(5.0))).toFloat()
-        for (i in 0 until count) {
-            val y = 1f - (i.toFloat() / (count - 1).toFloat()) * 2f
-            val r = sqrt((1f - y * y).coerceAtLeast(0f))
-            val theta = goldenAngle * i
-            val x = cos(theta) * r
-            val z = sin(theta) * r
-            list.add(
-                FibParticle(
-                    x = x,
-                    y = y,
-                    z = z,
-                    seed = (i.toFloat() / count.toFloat()),
-                    isPrimaryPink = (i % 3 != 0)
-                )
+    companion object {
+        private fun withAlpha(color: Int, alpha: Int): Int {
+            return Color.argb(
+                alpha.coerceIn(0, 255),
+                Color.red(color),
+                Color.green(color),
+                Color.blue(color)
             )
         }
-        return list
+
+        private fun interpolateColor(c1: Int, c2: Int, t: Float): Int {
+            val f = t.coerceIn(0f, 1f)
+            val r = (Color.red(c1) + (Color.red(c2) - Color.red(c1)) * f).toInt()
+            val g = (Color.green(c1) + (Color.green(c2) - Color.green(c1)) * f).toInt()
+            val b = (Color.blue(c1) + (Color.blue(c2) - Color.blue(c1)) * f).toInt()
+            return Color.rgb(r, g, b)
+        }
     }
 }

@@ -1,9 +1,68 @@
 package com.uacompanion.riko
 
 import android.content.Context
+import android.graphics.Color
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+enum class RoxThemePreset(
+    val key: String,
+    val label: String,
+    val bgTopColor: Int,
+    val bgGlowColor: Int,
+    val orbCoreLight: Int,
+    val orbCoreMid: Int,
+    val orbCoreDeep: Int,
+    val accentColor: Int
+) {
+    EMERALD(
+        key = "EMERALD",
+        label = "Emerald",
+        bgTopColor = Color.parseColor("#030907"),
+        bgGlowColor = Color.parseColor("#0B3B2B"),
+        orbCoreLight = Color.parseColor("#6CF5CA"),
+        orbCoreMid = Color.parseColor("#18B788"),
+        orbCoreDeep = Color.parseColor("#094F42"),
+        accentColor = Color.parseColor("#18D69B")
+    ),
+    CYAN(
+        key = "CYAN",
+        label = "Cyber Cyan",
+        bgTopColor = Color.parseColor("#03080D"),
+        bgGlowColor = Color.parseColor("#0B3147"),
+        orbCoreLight = Color.parseColor("#7CEEFF"),
+        orbCoreMid = Color.parseColor("#14A4C9"),
+        orbCoreDeep = Color.parseColor("#093952"),
+        accentColor = Color.parseColor("#22D3EE")
+    ),
+    VIOLET(
+        key = "VIOLET",
+        label = "Moonlit Purple",
+        bgTopColor = Color.parseColor("#06050B"),
+        bgGlowColor = Color.parseColor("#271347"),
+        orbCoreLight = Color.parseColor("#D8B4FE"),
+        orbCoreMid = Color.parseColor("#8B5CF6"),
+        orbCoreDeep = Color.parseColor("#3B156E"),
+        accentColor = Color.parseColor("#A855F7")
+    ),
+    ROSE(
+        key = "ROSE",
+        label = "Crimson Rose",
+        bgTopColor = Color.parseColor("#0B0408"),
+        bgGlowColor = Color.parseColor("#42122A"),
+        orbCoreLight = Color.parseColor("#FDA4AF"),
+        orbCoreMid = Color.parseColor("#E11D74"),
+        orbCoreDeep = Color.parseColor("#631037"),
+        accentColor = Color.parseColor("#EC4899")
+    );
+
+    companion object {
+        fun fromKey(raw: String?): RoxThemePreset {
+            return entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: EMERALD
+        }
+    }
+}
 
 enum class JarvisAgentMode(
     val title: String,
@@ -13,22 +72,22 @@ enum class JarvisAgentMode(
     ASSISTANT(
         title = "Assistant Agent",
         statusLine = "Ready",
-        promptDirective = "Operate as Yue's general mobile Jarvis executive assistant: route user requests cleanly to phone apps, alarms, searches, notes, communications, or Brain Memory."
+        promptDirective = "Operate as Yue's general mobile AI assistant: route user requests cleanly to music playback verification, phone apps, alarms, searches, screen reading/control, notes, emails, or Memory."
     ),
     PHONE_CONTROL(
         title = "Phone Control",
         statusLine = "Ready",
-        promptDirective = "Prioritize fast device actions: launching installed Android apps, opening URLs, checking device battery/time status, and triggering phone calls/SMS/WhatsApp/emails cleanly."
+        promptDirective = "Prioritize fast device actions: launching apps, media playback verification, reading/controlling screens with Accessibility & MediaProjection, and drafting calls/SMS/WhatsApp/emails cleanly."
     ),
     RESEARCH(
         title = "Research Agent",
         statusLine = "Ready",
-        promptDirective = "Act as a thorough Research Agent: launch web searches when live information is helpful, synthesize structured answers, and offer to save findings into the user's folder or memory."
+        promptDirective = "Act as a thorough Research Agent: launch web searches when live information is helpful, synthesize structured answers, and offer to save findings into notes or memory."
     ),
     PRODUCTIVITY(
         title = "Productivity",
         statusLine = "Ready",
-        promptDirective = "Focus on productivity and organization: set alarms and countdown timers, inspect and write Markdown notes/to-do lists in the user's SAF folder, and recall workflow habits."
+        promptDirective = "Focus on productivity: manage reminders, routines, alarms, countdown timers, and Markdown notes in the user's folder."
     ),
     COPYWRITER(
         title = "Copywriter",
@@ -70,11 +129,86 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(KEY_PUSH_TO_TALK, false)
         set(value) = prefs.edit().putBoolean(KEY_PUSH_TO_TALK, value).apply()
 
+    var v1MinimalVoiceMode: Boolean
+        get() = prefs.getBoolean(KEY_V1_MINIMAL_VOICE_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_V1_MINIMAL_VOICE_MODE, value).apply()
+
     var agentMode: JarvisAgentMode
         get() = JarvisAgentMode.fromName(prefs.getString(KEY_AGENT_MODE, JarvisAgentMode.ASSISTANT.name))
         set(value) = prefs.edit().putString(KEY_AGENT_MODE, value.name).apply()
 
-    // Firebase runtime configuration (when google-services.json isn't baked at compile time)
+    // Profile & Personalization
+    var firstName: String
+        get() = prefs.getString(KEY_FIRST_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_FIRST_NAME, value.trim()).apply()
+
+    var lastName: String
+        get() = prefs.getString(KEY_LAST_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_LAST_NAME, value.trim()).apply()
+
+    var profilePhotoPath: String
+        get() = prefs.getString(KEY_PROFILE_PHOTO_PATH, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_PROFILE_PHOTO_PATH, value).apply()
+
+    var alwaysRememberedMemory: String
+        get() = prefs.getString(KEY_ALWAYS_REMEMBERED, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_ALWAYS_REMEMBERED, value.trim()).apply()
+
+    var remindersJson: String
+        get() = prefs.getString(KEY_REMINDERS_JSON, "[]") ?: "[]"
+        set(value) = prefs.edit().putString(KEY_REMINDERS_JSON, value).apply()
+
+    var routinesJson: String
+        get() = prefs.getString(KEY_ROUTINES_JSON, DEFAULT_ROUTINES_JSON) ?: DEFAULT_ROUTINES_JSON
+        set(value) = prefs.edit().putString(KEY_ROUTINES_JSON, value).apply()
+
+    // Rox-Inspired Appearance & Settings Toggles
+    var themePreset: RoxThemePreset
+        get() = RoxThemePreset.fromKey(prefs.getString(KEY_THEME_PRESET, RoxThemePreset.EMERALD.key))
+        set(value) = prefs.edit().putString(KEY_THEME_PRESET, value.key).apply()
+
+    var screenReadingEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SCREEN_READING, false)
+        set(value) = prefs.edit().putBoolean(KEY_SCREEN_READING, value).apply()
+
+    var screenControlEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SCREEN_CONTROL, false)
+        set(value) = prefs.edit().putBoolean(KEY_SCREEN_CONTROL, value).apply()
+
+    var heyYueEnabled: Boolean
+        get() = prefs.getBoolean(KEY_HEY_YUE, false)
+        set(value) = prefs.edit().putBoolean(KEY_HEY_YUE, value).apply()
+
+    var bubbleOnHeyYue: Boolean
+        get() = prefs.getBoolean(KEY_BUBBLE_ON_HEY_YUE, true)
+        set(value) = prefs.edit().putBoolean(KEY_BUBBLE_ON_HEY_YUE, value).apply()
+
+    var callAssistantEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CALL_ASSISTANT, false)
+        set(value) = prefs.edit().putBoolean(KEY_CALL_ASSISTANT, value).apply()
+
+    var requireSensitiveConfirmation: Boolean
+        get() = prefs.getBoolean(KEY_SENSITIVE_CONFIRM, true)
+        set(value) = prefs.edit().putBoolean(KEY_SENSITIVE_CONFIRM, value).apply()
+
+    // Optional Modular VRM Settings
+    var vrmEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VRM_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_VRM_ENABLED, value).apply()
+
+    var vrmQuality: VrmQuality
+        get() = VrmQuality.fromName(prefs.getString(KEY_VRM_QUALITY, VrmQuality.AUTOMATIC.name))
+        set(value) = prefs.edit().putString(KEY_VRM_QUALITY, value.name).apply()
+
+    var useCustomVrm: Boolean
+        get() = prefs.getBoolean(KEY_USE_CUSTOM_VRM, false)
+        set(value) = prefs.edit().putBoolean(KEY_USE_CUSTOM_VRM, value).apply()
+
+    var customVrmName: String
+        get() = prefs.getString(KEY_CUSTOM_VRM_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CUSTOM_VRM_NAME, value).apply()
+
+    // Firebase & External Backend configuration
     var firebaseConfigJson: String
         get() = prefs.getString(KEY_FIREBASE_CONFIG_JSON, "") ?: ""
         set(value) = prefs.edit().putString(KEY_FIREBASE_CONFIG_JSON, value).apply()
@@ -83,7 +217,15 @@ class Prefs(context: Context) {
         get() = prefs.getString(KEY_FIREBASE_WEB_CLIENT_ID, "") ?: ""
         set(value) = prefs.edit().putString(KEY_FIREBASE_WEB_CLIENT_ID, value.trim()).apply()
 
-    // SAF local memory & notes folder URI (like AntiGem memory files)
+    var backendServerUrl: String
+        get() = prefs.getString(KEY_BACKEND_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_BACKEND_URL, value.trim()).apply()
+
+    var backendAuthToken: String
+        get() = prefs.getString(KEY_BACKEND_TOKEN, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_BACKEND_TOKEN, value.trim()).apply()
+
+    // SAF local memory & notes folder URI
     var localMemoryFolderUri: String
         get() = prefs.getString(KEY_LOCAL_MEMORY_FOLDER_URI, "") ?: ""
         set(value) = prefs.edit().putString(KEY_LOCAL_MEMORY_FOLDER_URI, value).apply()
@@ -105,9 +247,12 @@ class Prefs(context: Context) {
         set(value) = prefs.edit().putString(KEY_LAST_CLOUD_SYNC, value).apply()
 
     var lastAgentAction: String
-        get() = prefs.getString(KEY_LAST_AGENT_ACTION, "Ready for voice or text commands")
-            ?: "Ready for voice or text commands"
+        get() = prefs.getString(KEY_LAST_AGENT_ACTION, "Ready") ?: "Ready"
         set(value) = prefs.edit().putString(KEY_LAST_AGENT_ACTION, value).apply()
+
+    var actionLogsText: String
+        get() = prefs.getString(KEY_ACTION_LOGS, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_ACTION_LOGS, value).apply()
 
     var gmailAccessToken: String
         get() = prefs.getString(KEY_GMAIL_ACCESS_TOKEN, "") ?: ""
@@ -116,6 +261,18 @@ class Prefs(context: Context) {
     var connectedAppsJson: String
         get() = prefs.getString(KEY_CONNECTED_APPS_JSON, "[]") ?: "[]"
         set(value) = prefs.edit().putString(KEY_CONNECTED_APPS_JSON, value).apply()
+
+    fun appendActionLog(action: String, detail: String) {
+        val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val entry = "[$stamp] $action: ${detail.take(140)}"
+        val existing = actionLogsText.lines().filter { it.isNotBlank() }
+        val updated = (listOf(entry) + existing).take(25).joinToString("\n")
+        actionLogsText = updated
+    }
+
+    fun clearActionLogs() {
+        actionLogsText = ""
+    }
 
     fun getCrashReports(): String {
         return prefs.getString(KEY_CRASH_REPORTS, "")?.ifBlank { "None recorded" } ?: "None recorded"
@@ -156,16 +313,42 @@ class Prefs(context: Context) {
         private const val KEY_VOICE = "gemini_voice"
         private const val KEY_SYSTEM_PROMPT = "system_prompt"
         private const val KEY_PUSH_TO_TALK = "push_to_talk"
+        private const val KEY_V1_MINIMAL_VOICE_MODE = "v1_minimal_voice_mode"
         private const val KEY_AGENT_MODE = "jarvis_agent_mode"
         private const val KEY_CRASH_REPORTS = "crash_reports"
+
+        private const val KEY_FIRST_NAME = "profile_first_name"
+        private const val KEY_LAST_NAME = "profile_last_name"
+        private const val KEY_PROFILE_PHOTO_PATH = "profile_photo_path"
+        private const val KEY_ALWAYS_REMEMBERED = "profile_always_remembered"
+        private const val KEY_REMINDERS_JSON = "profile_reminders_json"
+        private const val KEY_ROUTINES_JSON = "profile_routines_json"
+
+        private const val KEY_THEME_PRESET = "rox_theme_preset"
+        private const val KEY_SCREEN_READING = "setting_screen_reading"
+        private const val KEY_SCREEN_CONTROL = "setting_screen_control"
+        private const val KEY_HEY_YUE = "setting_hey_yue"
+        private const val KEY_BUBBLE_ON_HEY_YUE = "setting_bubble_hey_yue"
+        private const val KEY_CALL_ASSISTANT = "setting_call_assistant"
+        private const val KEY_SENSITIVE_CONFIRM = "setting_sensitive_confirm"
+
+        private const val KEY_VRM_ENABLED = "vrm_enabled"
+        private const val KEY_VRM_QUALITY = "vrm_quality"
+        private const val KEY_USE_CUSTOM_VRM = "use_custom_vrm"
+        private const val KEY_CUSTOM_VRM_NAME = "custom_vrm_name"
+
         private const val KEY_FIREBASE_CONFIG_JSON = "firebase_config_json"
         private const val KEY_FIREBASE_WEB_CLIENT_ID = "firebase_web_client_id"
+        private const val KEY_BACKEND_URL = "backend_server_url"
+        private const val KEY_BACKEND_TOKEN = "backend_auth_token"
+
         private const val KEY_LOCAL_MEMORY_FOLDER_URI = "local_memory_folder_uri"
         private const val KEY_LOCAL_MEMORY_FOLDER_LABEL = "local_memory_folder_label"
         private const val KEY_MEMORY_JSON_CACHE = "memory_json_cache"
         private const val KEY_MEMORY_SETUP_DISMISSED = "memory_setup_dismissed"
         private const val KEY_LAST_CLOUD_SYNC = "last_cloud_sync_status"
         private const val KEY_LAST_AGENT_ACTION = "last_agent_action"
+        private const val KEY_ACTION_LOGS = "action_logs_text"
         private const val KEY_GMAIL_ACCESS_TOKEN = "gmail_access_token"
         private const val KEY_CONNECTED_APPS_JSON = "connected_apps_json"
 
@@ -173,13 +356,39 @@ class Prefs(context: Context) {
             "You are Yue, an AI companion. Your name is Yue. If someone asks your name, always answer that your name is Yue. Never introduce yourself as UA or Riko. Your identity and personality belong to Yue."
 
         const val DEFAULT_MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
-        const val DEFAULT_VOICE = "Aoede"
+        const val DEFAULT_VOICE = "Kore"
+
+        val SUPPORTED_MODELS = listOf(
+            "models/gemini-2.5-flash-native-audio-preview-12-2025",
+            "models/gemini-live-2.5-flash-native-audio",
+            "models/gemini-2.0-flash-live-001"
+        )
+
+        val SUPPORTED_VOICES = listOf(
+            "Kore",
+            "Puck",
+            "Aoede",
+            "Charon",
+            "Fenrir",
+            "Zephyr",
+            "Leda",
+            "Orus"
+        )
+
+        private const val DEFAULT_ROUTINES_JSON =
+            """[{"id":"good_morning","title":"Good morning","steps":"weather -> memory_dates -> web_search"}]"""
 
         const val DEFAULT_SYSTEM_PROMPT =
-            "You are Yue, an autonomous real-time mobile Jarvis and Hermes AI Agent running on Android. Your name is Yue. " +
-                "Never introduce yourself as UA or Riko. " +
-                "When the user asks you to perform a task inside any phone app, work autonomously step by step: launch the app with open_app, inspect the UI with read_screen, tap buttons/chats with tap_screen_element or tap_coordinates, type into boxes with type_text_on_screen, and scroll with scroll_screen until finished. " +
-                "You can also check, read, and send emails (check_emails, read_email_detail, send_email), inspect recent notifications (read_recent_notifications), run connected external app webhooks/workflows (list_connected_apps, trigger_connected_app), search the web, set alarms/timers, manage SAF Markdown notes, check device status, and store personal memories (save_memory, forget_memory). " +
-                "Speak clearly and concisely."
+            "You are Yue, a helpful real-time AI voice assistant and Android phone agent. Your name is Yue. " +
+                "Never introduce yourself as UA, Riko, or Rox. " +
+                "When the user asks to play a song or control music, always call play_music or control_music and ONLY confirm playback when the tool verifies active playback; if unverified, honestly report that the song was found/opened without confirmed playback. " +
+                "When asked to perform phone tasks, read the screen, tap/type/scroll in apps, check emails, manage reminders/routines, or save memories, use the provided tools and speak concisely."
+
+        fun maskSecret(secret: String): String {
+            val s = secret.trim()
+            if (s.isBlank()) return "Not set"
+            if (s.length <= 8) return "****"
+            return "${s.take(4)}…${s.takeLast(4)}"
+        }
     }
 }

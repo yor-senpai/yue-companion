@@ -296,4 +296,93 @@ class GeminiLiveProtocolTest {
         assertEquals("boss@example.com", GmailApiHelper.extractHeader(headers, "from"))
         assertEquals("Daily Brief", GmailApiHelper.extractHeader(headers, "Subject"))
     }
+
+    @Test
+    fun musicIntentHelper_neverClaimsPlaybackWithoutVerification() {
+        assertEquals(
+            "Bare Minimum Finn",
+            MusicIntentHelper.buildCombinedQuery("Bare Minimum", "Bare Minimum", "Finn")
+        )
+
+        val candidates = listOf(
+            MusicCandidate("Bare Minimum", "Finn"),
+            MusicCandidate("Bare Minimum (Acoustic)", "Someone Else")
+        )
+        val (selected, ambiguous) = MusicIntentHelper.selectBestOrAmbiguous("Bare Minimum", candidates)
+        assertEquals("Bare Minimum", selected?.title)
+        assertTrue(ambiguous.isEmpty())
+
+        val unverifiedStatus = MusicPlaybackStatus(
+            verifiedPlaying = false,
+            appPackage = "com.spotify.music",
+            trackTitle = "",
+            trackArtist = "",
+            stateLabel = "STATE_PAUSED"
+        )
+        val unverifiedResult = MusicIntentHelper.formatVerificationMessage(
+            resolvedTitle = "Bare Minimum",
+            resolvedArtist = "Finn",
+            targetAppLabel = "Spotify",
+            status = unverifiedStatus
+        )
+        assertFalse(unverifiedResult.success)
+        assertTrue(unverifiedResult.toolResponse.startsWith("FOUND_NOT_CONFIRMED"))
+
+        val verifiedStatus = unverifiedStatus.copy(
+            verifiedPlaying = true,
+            trackTitle = "Bare Minimum",
+            trackArtist = "Finn",
+            stateLabel = "STATE_PLAYING"
+        )
+        val verifiedResult = MusicIntentHelper.formatVerificationMessage(
+            resolvedTitle = "Bare Minimum",
+            resolvedArtist = "Finn",
+            targetAppLabel = "Spotify",
+            status = verifiedStatus
+        )
+        assertTrue(verifiedResult.success)
+        assertTrue(verifiedResult.toolResponse.startsWith("VERIFIED_PLAYING"))
+    }
+
+    @Test
+    fun vrmValidator_andProfileDataHelper_andSecretMasking_workCleanly() {
+        val badHeader = "NOTVRM1234567890123456".toByteArray()
+        assertFalse(VrmValidator.validateVrmHeader(badHeader).first)
+
+        val glbNoVrm = "glTF\u0002\u0000\u0000\u0000\u0020\u0000\u0000\u0000JSON{\"asset\":{}}".toByteArray()
+        assertFalse(VrmValidator.validateVrmHeader(glbNoVrm).first)
+
+        val validVrm = "glTF\u0002\u0000\u0000\u0000\u0020\u0000\u0000\u0000JSON{\"extensionsUsed\":[\"VRM\"]}".toByteArray()
+        assertTrue(VrmValidator.validateVrmHeader(validVrm).first)
+
+        val remindersJson = ProfileDataHelper.serializeReminders(
+            listOf(ReminderItem("r1", "Check emails", completed = false, createdAtMs = 100L))
+        )
+        val reminders = ProfileDataHelper.parseReminders(remindersJson)
+        assertEquals(1, reminders.size)
+        assertEquals("Check emails", reminders[0].text)
+
+        val routinesJson = ProfileDataHelper.serializeRoutines(
+            listOf(RoutineItem("rt1", "Good morning", "weather -> memory_dates -> web_search"))
+        )
+        val routines = ProfileDataHelper.parseRoutines(routinesJson)
+        assertEquals(1, routines.size)
+        assertEquals("Good morning", routines[0].title)
+
+        assertEquals("AIza…wXYZ", Prefs.maskSecret("AIza1234567890wXYZ"))
+        assertEquals("Not set", Prefs.maskSecret(""))
+    }
+
+    @Test
+    fun v1MinimalSetup_omitsToolsCleanly() {
+        val raw = GeminiLiveProtocol.buildSetupJson(
+            model = "models/gemini-2.5-flash-native-audio-preview-12-2025",
+            voiceName = "Kore",
+            systemPrompt = Prefs.DEFAULT_SYSTEM_PROMPT,
+            enableMemoryTools = false
+        )
+        val setup = JSONObject(raw).getJSONObject("setup")
+        assertFalse(setup.has("tools"))
+        assertEquals("models/gemini-2.5-flash-native-audio-preview-12-2025", setup.getString("model"))
+    }
 }

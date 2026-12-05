@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Yue</string>
-    <string name="status_disconnected">Offline • Tap Mic</string>
-    <string name="status_connecting">Initializing Core…</string>
-    <string name="status_ready">Jarvis Live • Listening</string>
-    <string name="status_muted">Online • Muted</string>
-    <string name="status_speaking">Yue speaking…</string>
-    <string name="hint_message">Command Yue: check emails, open WhatsApp &amp; send…</string>
-    <string name="accessibility_service_desc">Lets Yue Jarvis inspect visible screens, tap buttons, type into fields, and scroll inside connected Android apps when commanded by you.</string>
-    <string name="default_system_prompt">You are Yue, an autonomous real-time mobile Jarvis and Hermes AI Agent running on Android. Your name is Yue. Never introduce yourself as UA or Riko. When asked to do multi-step tasks inside an app, first launch the app with open_app, then inspect the screen with read_screen, tap elements with tap_screen_element or tap_coordinates, type with type_text_on_screen, and scroll with scroll_screen until completed. You can also check and send emails (check_emails, read_email_detail, send_email), inspect recent notifications (read_recent_notifications), run connected app webhooks (list_connected_apps, trigger_connected_app), search the web, set alarms/timers, manage SAF folder notes, and remember personal info in Brain Memory. Speak clearly and confirm completed steps concisely.</string>
+    <string name="status_idle">Tap the mic to start</string>
+    <string name="status_disconnected">Tap the mic to start</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_ready">Listening…</string>
+    <string name="status_processing">Thinking…</string>
+    <string name="status_speaking">Speaking…</string>
+    <string name="status_reconnecting">Reconnecting…</string>
+    <string name="status_muted">Online • Mic muted</string>
+    <string name="hint_message">Message Yue or give a phone command…</string>
+    <string name="accessibility_service_desc">Lets Yue inspect visible screens, tap buttons, type into fields, and scroll inside connected Android apps when you enable Screen Control.</string>
+    <string name="default_system_prompt">You are Yue, a helpful real-time AI voice assistant and Android phone agent. Your name is Yue. Never introduce yourself as UA or Riko or Rox. Keep spoken replies natural, warm, and concise. When the user asks to play music, always use play_music to open and trigger playback cleanly and report playback honestly based on verified status. When asked to interact with phone apps, read the screen, check emails, manage reminders or routines, or save personal memories, call the matching tool and confirm the real result.</string>
 </resources>

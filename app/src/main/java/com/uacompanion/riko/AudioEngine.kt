@@ -159,6 +159,7 @@ class AudioEngine(
     private var playThread: Thread? = null
     private val playbackQueue = BoundedPcmQueue()
     private val trackLock = Any()
+    private val recordLock = Any()
 
     private val isRecordingFlag = AtomicBoolean(false)
     private val isPlayerRunningFlag = AtomicBoolean(false)
@@ -390,7 +391,7 @@ class AudioEngine(
     }
 
     @SuppressLint("MissingPermission")
-    fun startRecording(): Boolean {
+    fun startRecording(): Boolean = synchronized(recordLock) {
         if (isRecordingFlag.get()) return true
 
         val sampleRate = INPUT_SAMPLE_RATE_HZ
@@ -469,6 +470,7 @@ class AudioEngine(
             var consecutiveErrors = 0
             while (isRecordingFlag.get()) {
                 val read = record.read(frame, 0, frame.size)
+                if (!isRecordingFlag.get()) break
                 if (read > 0) {
                     consecutiveErrors = 0
                     micChunksSent.incrementAndGet()
@@ -478,7 +480,7 @@ class AudioEngine(
                     }
                 } else if (read < 0) {
                     consecutiveErrors++
-                    if (consecutiveErrors >= 6) {
+                    if (consecutiveErrors >= 6 && isRecordingFlag.get()) {
                         isRecordingFlag.set(false)
                         onMicError("Microphone read failed ($read)")
                         break
@@ -495,7 +497,7 @@ class AudioEngine(
         return true
     }
 
-    fun stopRecording() {
+    fun stopRecording() = synchronized(recordLock) {
         if (!isRecordingFlag.getAndSet(false)) return
         recordThread?.interrupt()
         recordThread = null
