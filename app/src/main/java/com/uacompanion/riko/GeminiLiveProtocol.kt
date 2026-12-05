@@ -14,6 +14,7 @@ sealed class LiveServerEvent {
     data class OutputTranscript(val text: String) : LiveServerEvent()
     data class ModelText(val text: String) : LiveServerEvent()
     data class ToolCall(val callId: String, val name: String, val args: JSONObject) : LiveServerEvent()
+    data class ServerError(val message: String) : LiveServerEvent()
     data object Interrupted : LiveServerEvent()
     data object TurnComplete : LiveServerEvent()
 }
@@ -92,6 +93,118 @@ object GeminiLiveProtocol {
                 )
                 .put(
                     fnDecl(
+                        name = "read_screen",
+                        description = "Read the active app screen UI elements, visible text, input boxes, clickable buttons, and pixel coordinates via Accessibility Agent.",
+                        props = JSONObject(),
+                        required = emptyList()
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "tap_screen_element",
+                        description = "Click a button, chat row, tab, or link on the current phone screen by its visible text or label.",
+                        props = JSONObject()
+                            .put("target", prop("STRING", "Visible text or button description to tap")),
+                        required = listOf("target")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "tap_coordinates",
+                        description = "Tap exact screen pixel coordinates (x, y) returned from read_screen.",
+                        props = JSONObject()
+                            .put("x", prop("INTEGER", "X screen pixel coordinate"))
+                            .put("y", prop("INTEGER", "Y screen pixel coordinate")),
+                        required = listOf("x", "y")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "type_text_on_screen",
+                        description = "Type text into an active or named input box inside the currently open app.",
+                        props = JSONObject()
+                            .put("text", prop("STRING", "Text to type"))
+                            .put("field_hint", prop("STRING", "Optional label/hint of target input field")),
+                        required = listOf("text")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "scroll_screen",
+                        description = "Scroll the active app screen in a direction (down, up, left, right).",
+                        props = JSONObject()
+                            .put("direction", prop("STRING", "One of: down, up, left, right")),
+                        required = listOf("direction")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "press_system_button",
+                        description = "Perform an Android navigation action (back, home, recents, notifications).",
+                        props = JSONObject()
+                            .put("action", prop("STRING", "One of: back, home, recents, notifications")),
+                        required = listOf("action")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "check_emails",
+                        description = "Check and summarize user's Gmail inbox messages or recent email notifications.",
+                        props = JSONObject()
+                            .put("query", prop("STRING", "Optional Gmail search query like 'is:unread' or sender name"))
+                            .put("max_results", prop("INTEGER", "Number of emails to fetch (1-15)")),
+                        required = emptyList()
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "read_email_detail",
+                        description = "Read the full body, sender, and subject of a specific email ID returned by check_emails.",
+                        props = JSONObject()
+                            .put("message_id", prop("STRING", "Gmail message ID")),
+                        required = listOf("message_id")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "send_email",
+                        description = "Send an email via connected Gmail account, or open prefilled Email composer if OAuth isn't linked.",
+                        props = JSONObject()
+                            .put("to", prop("STRING", "Recipient email address"))
+                            .put("subject", prop("STRING", "Email subject"))
+                            .put("body", prop("STRING", "Email body text")),
+                        required = listOf("to", "subject", "body")
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "read_recent_notifications",
+                        description = "Inspect recent notifications captured from WhatsApp, Gmail, Telegram, Instagram, and system apps.",
+                        props = JSONObject()
+                            .put("app_filter", prop("STRING", "Optional app keyword like WhatsApp, Gmail, Messages")),
+                        required = emptyList()
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "list_connected_apps",
+                        description = "List all user-connected apps, Accessibility/Notification status, Gmail connection, and custom webhook/n8n/Hermes connectors.",
+                        props = JSONObject(),
+                        required = emptyList()
+                    )
+                )
+                .put(
+                    fnDecl(
+                        name = "trigger_connected_app",
+                        description = "Send an action payload to a user-connected webhook, n8n, Zapier, Slack, or Hermes external app connector.",
+                        props = JSONObject()
+                            .put("connector_name", prop("STRING", "Name of the connected app/webhook"))
+                            .put("payload_json", prop("STRING", "JSON string or plain message payload to send")),
+                        required = listOf("connector_name")
+                    )
+                )
+                .put(
+                    fnDecl(
                         name = "web_search",
                         description = "Search the web in Android browser using Google Search.",
                         props = JSONObject()
@@ -135,9 +248,9 @@ object GeminiLiveProtocol {
                         description = "Open dialer, SMS, email, WhatsApp, or share sheet with prefilled recipient and message.",
                         props = JSONObject()
                             .put("channel", prop("STRING", "One of: dial, sms, email, whatsapp, share"))
-                            .put("recipient", prop("STRING", "Phone number, email address, or optional contact identifier"))
+                            .put("recipient", prop("STRING", "Phone number or email address"))
                             .put("subject", prop("STRING", "Email subject or share title"))
-                            .put("message", prop("STRING", "Body text of the drafted message")),
+                            .put("message", prop("STRING", "Body text of drafted message")),
                         required = listOf("channel")
                     )
                 )
@@ -146,7 +259,7 @@ object GeminiLiveProtocol {
                         name = "write_note_to_folder",
                         description = "Save or append a Markdown note, task list, or summary into the user's selected Yue folder.",
                         props = JSONObject()
-                            .put("filename", prop("STRING", "Markdown filename such as work_tasks.md or daily_notes.md"))
+                            .put("filename", prop("STRING", "Markdown filename such as work_tasks.md"))
                             .put("title", prop("STRING", "Heading for this note entry"))
                             .put("content", prop("STRING", "Markdown content to save"))
                             .put("append", prop("BOOLEAN", "True to append, false to overwrite")),
@@ -165,7 +278,7 @@ object GeminiLiveProtocol {
                 .put(
                     fnDecl(
                         name = "get_device_status",
-                        description = "Check live phone battery percentage, charging status, current date/time, network, active Jarvis agent mode, and memory sync state.",
+                        description = "Check live phone battery percentage, charging status, current date/time, network, connected services, and memory sync state.",
                         props = JSONObject(),
                         required = emptyList()
                     )
@@ -196,26 +309,38 @@ object GeminiLiveProtocol {
         props: JSONObject,
         required: List<String>
     ): JSONObject {
-        val parameters = JSONObject()
-            .put("type", "OBJECT")
-            .put("properties", props)
-        if (required.isNotEmpty()) {
-            val reqArr = JSONArray()
-            required.forEach { reqArr.put(it) }
-            parameters.put("required", reqArr)
-        }
-        return JSONObject()
+        val obj = JSONObject()
             .put("name", name)
             .put("description", description)
-            .put("parameters", parameters)
+        // Only include parameters when properties exist; empty OBJECT properties fail Live API validation (1007).
+        if (props.length() > 0) {
+            val parameters = JSONObject()
+                .put("type", "OBJECT")
+                .put("properties", props)
+            if (required.isNotEmpty()) {
+                val reqArr = JSONArray()
+                required.forEach { reqArr.put(it) }
+                parameters.put("required", reqArr)
+            }
+            obj.put("parameters", parameters)
+        }
+        return obj
     }
 
-    fun buildAudioChunkJson(pcmBytes: ByteArray, length: Int = pcmBytes.size): String {
+    fun buildAudioChunkJson(
+        pcmBytes: ByteArray,
+        length: Int = pcmBytes.size,
+        model: String = ""
+    ): String {
         val b64 = pcmBytes.toByteString(0, length).base64()
         val audio = JSONObject()
             .put("data", b64)
             .put("mimeType", "audio/pcm;rate=16000")
-        val realtimeInput = JSONObject().put("audio", audio)
+        val realtimeInput = if (model.contains("gemini-2.0", ignoreCase = true)) {
+            JSONObject().put("mediaChunks", JSONArray().put(audio))
+        } else {
+            JSONObject().put("audio", audio)
+        }
         return JSONObject().put("realtimeInput", realtimeInput).toString()
     }
 
@@ -252,6 +377,15 @@ object GeminiLiveProtocol {
     fun parseServerMessage(rawJson: String): List<LiveServerEvent> {
         val events = mutableListOf<LiveServerEvent>()
         val root = JSONObject(rawJson)
+
+        root.optJSONObject("error")?.let { errObj ->
+            val msg = errObj.optString("message", errObj.toString())
+            events.add(LiveServerEvent.ServerError(msg))
+        }
+
+        if (root.has("goAway")) {
+            events.add(LiveServerEvent.ServerError("Live session GoAway notice received"))
+        }
 
         if (root.has("setupComplete")) {
             events.add(LiveServerEvent.SetupComplete)

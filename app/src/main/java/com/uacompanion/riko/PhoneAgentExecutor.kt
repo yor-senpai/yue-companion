@@ -122,7 +122,8 @@ object JarvisCommandHelper {
 class PhoneAgentExecutor(
     private val context: Context,
     private val prefs: Prefs,
-    private val memoryRepository: MemoryRepository
+    private val memoryRepository: MemoryRepository,
+    private val connectedAppsRepository: ConnectedAppsRepository
 ) {
 
     fun countLauncherApps(): Int = queryInstalledLauncherApps().size
@@ -131,6 +132,31 @@ class PhoneAgentExecutor(
         return when (name) {
             "open_app" -> handleOpenApp(args.optString("app_name", ""))
             "list_installed_apps" -> handleListInstalledApps(args.optString("filter", ""))
+            "read_screen" -> handleReadScreen()
+            "tap_screen_element" -> handleTapElement(args.optString("target", ""))
+            "tap_coordinates" -> handleTapCoordinates(args.optInt("x", 0), args.optInt("y", 0))
+            "type_text_on_screen" -> handleTypeOnScreen(
+                text = args.optString("text", ""),
+                fieldHint = args.optString("field_hint", "")
+            )
+            "scroll_screen" -> handleScrollScreen(args.optString("direction", "down"))
+            "press_system_button" -> handleSystemButton(args.optString("action", "back"))
+            "check_emails" -> handleCheckEmails(
+                query = args.optString("query", ""),
+                maxResults = args.optInt("max_results", 8)
+            )
+            "read_email_detail" -> handleReadEmailDetail(args.optString("message_id", ""))
+            "send_email" -> handleSendEmail(
+                to = args.optString("to", ""),
+                subject = args.optString("subject", ""),
+                body = args.optString("body", "")
+            )
+            "read_recent_notifications" -> handleReadNotifications(args.optString("app_filter", ""))
+            "list_connected_apps" -> handleListConnectedApps()
+            "trigger_connected_app" -> handleTriggerConnectedApp(
+                connectorName = args.optString("connector_name", ""),
+                payloadJson = args.optString("payload_json", "{}")
+            )
             "web_search" -> handleWebSearch(args.optString("query", ""))
             "open_url" -> handleOpenUrl(args.optString("url", ""))
             "set_alarm" -> handleSetAlarm(
@@ -160,6 +186,191 @@ class PhoneAgentExecutor(
             else -> AgentActionResult(false, "APPS", "Unknown tool: $name", "Unknown tool: $name")
         }
     }
+
+    // ── Autonomous Accessibility Screen Control ──
+
+    private fun requireAccessibilityService(): YueAccessibilityService? {
+        return YueAccessibilityService.instance
+    }
+
+    private fun handleReadScreen(): AgentActionResult {
+        val svc = requireAccessibilityService()
+            ?: return AgentActionResult(
+                false,
+                "APPS",
+                "Accessibility Off",
+                "Yue Accessibility Agent is disabled. Tell the user to open 'Connect Apps' (top bar grid icon) and enable 'Yue Jarvis Phone Agent' in Android Accessibility Settings."
+            )
+        val summary = svc.inspectScreenSummary()
+        return AgentActionResult(true, "APPS", "Inspected Screen", summary)
+    }
+
+    private fun handleTapElement(target: String): AgentActionResult {
+        val svc = requireAccessibilityService()
+            ?: return AgentActionResult(
+                false,
+                "APPS",
+                "Accessibility Off",
+                "Yue Accessibility Agent is disabled. Tell user to enable it under Connect Apps."
+            )
+        val (ok, msg) = svc.clickByTarget(target)
+        return AgentActionResult(ok, "APPS", if (ok) "Tapped $target" else "Tap failed", msg)
+    }
+
+    private fun handleTapCoordinates(x: Int, y: Int): AgentActionResult {
+        val svc = requireAccessibilityService()
+            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Yue Accessibility Agent first.")
+        val ok = svc.tapAt(x.toFloat(), y.toFloat())
+        return AgentActionResult(ok, "APPS", "Tapped ($x,$y)", if (ok) "Tapped ($x,$y)." else "Gesture rejected.")
+    }
+
+    private fun handleTypeOnScreen(text: String, fieldHint: String): AgentActionResult {
+        val svc = requireAccessibilityService()
+            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Yue Accessibility Agent first.")
+        val (ok, msg) = svc.typeIntoField(fieldHint, text)
+        return AgentActionResult(ok, "APPS", if (ok) "Typed text" else "Type failed", msg)
+    }
+
+    private fun handleScrollScreen(direction: String): AgentActionResult {
+        val svc = requireAccessibilityService()
+            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Yue Accessibility Agent first.")
+        val (ok, msg) = svc.scrollScreen(direction)
+        return AgentActionResult(ok, "APPS", "Scroll $direction", msg)
+    }
+
+    private fun handleSystemButton(action: String): AgentActionResult {
+        val svc = requireAccessibilityService()
+            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Yue Accessibility Agent first.")
+        val (ok, msg) = svc.performSystemAction(action)
+        return AgentActionResult(ok, "APPS", "Nav: $action", msg)
+    }
+
+    // ── Gmail & Notifications Agent ──
+
+    private fun handleCheckEmails(query: String, maxResults: Int): AgentActionResult {
+        val token = prefs.gmailAccessToken
+        if (token.isNotBlank()) {
+            val res = GmailApiClient.fetchInboxSummaries(token, query, maxResults)
+            if (res.isSuccess) {
+                val list = res.getOrDefault(emptyList())
+                if (list.isEmpty()) {
+                    return AgentActionResult(true, "COMM", "Inbox empty", "No Gmail messages matched query '$query'.")
+                }
+                val formatted = list.joinToString("\n") { m ->
+                    "ID=${m.id} | From: ${m.from} | Subject: ${m.subject} | Date: ${m.date}\nSnippet: ${m.snippet}"
+                }
+                return AgentActionResult(
+                    true,
+                    "COMM",
+                    "Checked ${list.size} emails",
+                    "Latest Gmail messages (${list.size}):\n$formatted"
+                )
+            }
+        }
+
+        // Fallback to NotificationListener email alerts if Gmail OAuth isn't authorized yet
+        val notifEmails = (YueNotificationListener.getRecent("gmail", 10) +
+            YueNotificationListener.getRecent("mail", 10)).distinctBy { it.timestampMs }
+        if (notifEmails.isNotEmpty()) {
+            val summary = YueNotificationListener.formatRecentSummary(notifEmails)
+            return AgentActionResult(
+                true,
+                "COMM",
+                "Checked ${notifEmails.size} mail alerts",
+                "Gmail OAuth token not linked/expired, showing recent Email notifications:\n$summary"
+            )
+        }
+
+        return AgentActionResult(
+            false,
+            "COMM",
+            "Gmail not connected",
+            "Gmail is not authorized yet and Notification Reader has no captured email alerts. Ask the user to tap 'Connect Apps' (top grid icon) and connect 'Gmail Inbox' or enable 'Notification Reader'."
+        )
+    }
+
+    private fun handleReadEmailDetail(messageId: String): AgentActionResult {
+        val token = prefs.gmailAccessToken
+        if (token.isBlank()) {
+            return AgentActionResult(false, "COMM", "Gmail not connected", "Connect Gmail in Connect Apps first.")
+        }
+        val res = GmailApiClient.fetchEmailDetail(token, messageId.trim())
+        return if (res.isSuccess) {
+            AgentActionResult(true, "COMM", "Read email", res.getOrDefault(""))
+        } else {
+            AgentActionResult(false, "COMM", "Email error", res.exceptionOrNull()?.message ?: "Failed reading email")
+        }
+    }
+
+    private fun handleSendEmail(to: String, subject: String, body: String): AgentActionResult {
+        val token = prefs.gmailAccessToken
+        if (token.isNotBlank()) {
+            val res = GmailApiClient.sendEmail(token, to, subject, body)
+            if (res.isSuccess) {
+                return AgentActionResult(true, "COMM", "Sent email", res.getOrDefault("Sent"))
+            }
+        }
+        // Fallback safely to prefilled Android Email intent
+        return handleDraftCommunication("email", to, subject, body)
+    }
+
+    private fun handleReadNotifications(appFilter: String): AgentActionResult {
+        if (!YueNotificationListener.isEnabled(context)) {
+            return AgentActionResult(
+                false,
+                "COMM",
+                "Notif Reader Off",
+                "Notification Reader is disabled. Tell user to tap 'Connect Apps' -> enable 'Notification Reader' in Android Settings."
+            )
+        }
+        val items = YueNotificationListener.getRecent(appFilter, 12)
+        val txt = YueNotificationListener.formatRecentSummary(items)
+        return AgentActionResult(true, "COMM", "Read ${items.size} notifications", txt)
+    }
+
+    // ── Connected Apps & Webhook Automations (Hermes / n8n Hub) ──
+
+    private fun handleListConnectedApps(): AgentActionResult {
+        val acc = if (YueAccessibilityService.isEnabled(context)) "Enabled" else "Off"
+        val notif = if (YueNotificationListener.isEnabled(context)) "Enabled" else "Off"
+        val gmail = if (prefs.gmailAccessToken.isNotBlank()) "Authorized" else "Not Linked"
+        val connectors = connectedAppsRepository.getAll()
+        val msg = buildString {
+            appendLine("Built-in Phone Integrations:")
+            appendLine("- Screen Control Agent (Accessibility): $acc")
+            appendLine("- Inbox & App Notifications: $notif")
+            appendLine("- Gmail Inbox & Send API: $gmail")
+            appendLine("Custom Webhook / Hermes / App Connectors (${connectors.size}):")
+            if (connectors.isEmpty()) {
+                append("- None added yet. User can add webhooks in Connect Apps.")
+            } else {
+                for (c in connectors) {
+                    appendLine("- ${c.name} [${c.method}]: ${c.description.ifBlank { c.url }}")
+                }
+            }
+        }
+        return AgentActionResult(true, "BRAIN", "${connectors.size} connectors", msg)
+    }
+
+    private fun handleTriggerConnectedApp(connectorName: String, payloadJson: String): AgentActionResult {
+        val match = connectedAppsRepository.findBestMatch(connectorName)
+            ?: return AgentActionResult(
+                false,
+                "WEB",
+                "Connector missing",
+                "No connected app named '$connectorName'. Available: ${
+                    connectedAppsRepository.getAll().joinToString { it.name }.ifBlank { "None" }
+                }"
+            )
+        val res = connectedAppsRepository.triggerConnector(match, payloadJson)
+        return if (res.isSuccess) {
+            AgentActionResult(true, "WEB", "Ran ${match.name}", res.getOrDefault("Executed"))
+        } else {
+            AgentActionResult(false, "WEB", "${match.name} failed", res.exceptionOrNull()?.message ?: "Failed")
+        }
+    }
+
+    // ── Installed App Launcher & Standard Phone Tools ──
 
     private fun queryInstalledLauncherApps(): List<InstalledAppInfo> {
         return try {
@@ -212,7 +423,7 @@ class PhoneAgentExecutor(
                 success = true,
                 orbNodeKey = "APPS",
                 badgeText = "Opened ${match.label}",
-                toolResponse = "Launched ${match.label} (${match.packageName}) on user's phone."
+                toolResponse = "Launched ${match.label} (${match.packageName}) on user's phone. You may call read_screen next to see what is inside."
             )
         } catch (e: Exception) {
             AgentActionResult(false, "APPS", "Launch failed", "Failed to launch ${match.label}: ${e.message}")
@@ -514,10 +725,13 @@ class PhoneAgentExecutor(
         val signedIn = FirebaseBackend.currentUser(context, prefs)?.email ?: "Guest"
         val folder = prefs.localMemoryFolderLabel.ifBlank { "Not configured" }
         val memCount = memoryRepository.listMemories().size
+        val accState = if (YueAccessibilityService.isEnabled(context)) "Enabled" else "Off"
+        val notifState = if (YueNotificationListener.isEnabled(context)) "Enabled" else "Off"
+        val gmailState = if (prefs.gmailAccessToken.isNotBlank()) "Authorized" else "Not linked"
 
         val report = "Time: $now | Battery: $pct% (${if (plugged) "Charging" else "Discharging"}) | " +
-            "Network: $networkType | Mode: ${prefs.agentMode.title} | " +
-            "Folder: $folder | Brain Memories: $memCount | Account: $signedIn"
+            "Network: $networkType | Mode: ${prefs.agentMode.title} | Accessibility: $accState | " +
+            "Notifications: $notifState | Gmail: $gmailState | Folder: $folder | Brain: $memCount | Account: $signedIn"
 
         return AgentActionResult(true, "BRAIN", "Battery $pct% • $networkType", report)
     }

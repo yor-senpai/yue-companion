@@ -288,11 +288,11 @@
             android:layout_marginVertical="10dp"
             android:background="#26FFFFFF" />
 
-        <!-- 3. JARVIS PHONE AGENT MODULES -->
+        <!-- 3. JARVIS PHONE AGENT & CONNECTED APPS -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="3. Jarvis Phone Agent &amp; Connected Apps"
+            android:text="3. Jarvis Autonomous Agent &amp; Connected Apps"
             android:textColor="@color/accent_pink"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -303,18 +303,35 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:lineSpacingMultiplier="1.2"
-            android:text="Tools active: App Launcher, Web Search, URLs, Alarms &amp; Timers, Dial/SMS/Email/WhatsApp/Share, Folder Markdown Notes, Device Status, Clipboard, Brain Memory."
+            android:text="Tools: In-App Screen Control (Accessibility), Gmail Inbox/Send, Notifications, App Launcher, Web/URLs, Alarms/Timers, Dial/SMS/WhatsApp, Folder Notes, Webhooks."
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
-        <Button
-            android:id="@+id/btnInspectPhoneApps"
-            style="@style/Widget.Material3.Button.TonalButton"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Scan Phone Apps &amp; Test Device Status"
-            android:textSize="12sp" />
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnOpenConnectApps"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Connect Apps &amp; Gmail"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnInspectPhoneApps"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Test Device Status"
+                android:textSize="11sp" />
+        </LinearLayout>
 
         <View
             android:layout_width="match_parent"

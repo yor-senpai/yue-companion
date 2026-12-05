@@ -60,5 +60,30 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Autonomous In-App Screen Inspection & Gesture Control -->
+        <service
+            android:name=".YueAccessibilityService"
+            android:exported="true"
+            android:label="Yue Jarvis Phone Agent"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/yue_accessibility_service" />
+        </service>
+
+        <!-- Live Notification Reader for Emails, WhatsApp & App Alerts -->
+        <service
+            android:name=".YueNotificationListener"
+            android:exported="true"
+            android:label="Yue Inbox &amp; Notification Reader"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

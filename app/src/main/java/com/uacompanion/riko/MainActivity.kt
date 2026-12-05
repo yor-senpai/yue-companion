@@ -2,6 +2,7 @@ package com.uacompanion.riko
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.InputType
 import android.view.MotionEvent
 import android.view.View
@@ -21,11 +23,13 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
+import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.uacompanion.riko.databinding.ActivityMainBinding
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +47,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: Prefs
     private lateinit var memoryRepository: MemoryRepository
+    private lateinit var connectedAppsRepository: ConnectedAppsRepository
     private lateinit var phoneAgentExecutor: PhoneAgentExecutor
     private lateinit var liveClient: GeminiLiveClient
     private lateinit var audioEngine: AudioEngine
@@ -89,6 +94,25 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             if (uri != null) importGoogleServicesConfig(uri)
         }
 
+    private val gmailAuthLauncher =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                try {
+                    val authRes = Identity.getAuthorizationClient(this)
+                        .getAuthorizationResultFromIntent(result.data)
+                    val token = authRes.accessToken.orEmpty()
+                    if (token.isNotBlank()) {
+                        prefs.gmailAccessToken = token
+                        refreshJarvisGreetingAndHud()
+                        settingsRefreshHook?.invoke()
+                        Toast.makeText(this, "Gmail Inbox connected!", Toast.LENGTH_LONG).show()
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Gmail consent error: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,7 +124,8 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         FirebaseBackend.ensureInitialized(this, prefs)
 
         memoryRepository = MemoryRepository(this, prefs)
-        phoneAgentExecutor = PhoneAgentExecutor(this, prefs, memoryRepository)
+        connectedAppsRepository = ConnectedAppsRepository(prefs)
+        phoneAgentExecutor = PhoneAgentExecutor(this, prefs, memoryRepository, connectedAppsRepository)
 
         if (FirebaseBackend.currentUser(this, prefs) != null) {
             memoryRepository.syncWithCloudAndFolder {
@@ -119,6 +144,14 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
                 mainHandler.post {
                     isSpeaking = speaking
                     refreshStatusUi()
+                }
+            },
+            onMicLevel = { level -> dispatchOrbLevelCoalesced(level) },
+            onMicError = { err ->
+                mainHandler.post {
+                    isMicActive = false
+                    refreshStatusUi()
+                    Toast.makeText(this, err, Toast.LENGTH_LONG).show()
                 }
             }
         )
@@ -494,6 +527,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
     @SuppressLint("ClickableViewAccessibility")
     private fun setupControls() {
         binding.btnSettings.setOnClickListener { showSettingsDialog(firstRun = false) }
+        binding.btnConnectApps.setOnClickListener { showConnectAppsDialog() }
         binding.btnOpenBrain.setOnClickListener {
             if (memoryRepository.isMemoryConfigured()) {
                 showMemoryBrainDialog()
@@ -579,6 +613,10 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             showSettingsDialog(firstRun = true)
             return
         }
+        if (isConnecting || liveClient.isConnectingNow) {
+            Toast.makeText(this, "Connecting to Yue Live…", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!liveClient.isReady) {
             isMicActive = true
             connectLiveIfReady(startMic = true)
@@ -601,6 +639,10 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
     private fun startPushToTalk() {
         if (prefs.apiKey.isBlank()) {
             showSettingsDialog(firstRun = true)
+            return
+        }
+        if (isConnecting || liveClient.isConnectingNow) {
+            Toast.makeText(this, "Connecting to Yue Live…", Toast.LENGTH_SHORT).show()
             return
         }
         if (!liveClient.isReady) {
@@ -695,6 +737,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         val swPushToTalk = dialogView.findViewById<SwitchMaterial>(R.id.swPushToTalk)
         val tvAudioPipelineStatus = dialogView.findViewById<TextView>(R.id.tvAudioPipelineStatus)
 
+        val btnOpenConnectApps = dialogView.findViewById<Button>(R.id.btnOpenConnectApps)
         val btnInspectPhoneApps = dialogView.findViewById<Button>(R.id.btnInspectPhoneApps)
         val tvDiagnostics = dialogView.findViewById<TextView>(R.id.tvDiagnostics)
         val btnRefreshDiagnostics = dialogView.findViewById<Button>(R.id.btnRefreshDiagnostics)
@@ -744,16 +787,22 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         fun refreshTelemetryViews() {
             val diag = audioEngine.getDiagnostics()
             tvAudioPipelineStatus.text =
-                "In: ${diag.inputSampleRateHz}Hz • Out: ${diag.outputSampleRateHz}Hz • Queue: ${diag.queueDepth} • Overflow: ${diag.queueOverflows}"
+                "In: ${diag.inputSampleRateHz}Hz (${diag.activeMicSource}, ${diag.micChunksSent} pkts) • Out: ${diag.outputSampleRateHz}Hz • Q: ${diag.queueDepth}"
 
             val userEmail = FirebaseBackend.currentUser(this, prefs)?.email ?: "Guest"
+            val accState = if (YueAccessibilityService.isEnabled(this)) "ON" else "OFF"
+            val notifState = if (YueNotificationListener.isEnabled(this)) "ON" else "OFF"
+            val gmailState = if (prefs.gmailAccessToken.isNotBlank()) "Linked" else "Unlinked"
             tvDiagnostics.text = buildString {
                 appendLine("=== YUE JARVIS CORE TELEMETRY ===")
-                appendLine("Orb Renderer: ${binding.jarvisOrbView.currentFps} FPS (Native Hardware Canvas)")
+                appendLine("Live Socket : ${liveClient.lastWsStatus}")
+                appendLine("Orb Renderer: ${binding.jarvisOrbView.currentFps} FPS (Native Canvas)")
                 appendLine("Active Agent: ${prefs.agentMode.title} | Account: $userEmail")
+                appendLine("Phone Hooks : Acc=$accState | Notif=$notifState | Gmail=$gmailState")
                 appendLine("Last Action : ${prefs.lastAgentAction}")
                 appendLine("Brain Count : ${memoryRepository.getAll().size} entries")
                 appendLine("=== AUDIO ENGINE DIAGNOSTICS ===")
+                appendLine("Mic Source  : ${diag.activeMicSource} | Mic Pkts Sent: ${diag.micChunksSent}")
                 appendLine("Chunks In   : ${diag.chunksReceived} (${diag.bytesReceived} bytes)")
                 appendLine("Queue Depth : ${diag.queueDepth} (${diag.queuedBytes} bytes) | Drop: ${diag.queueOverflows}")
                 appendLine("Bytes Out   : ${diag.bytesWritten} | Partial: ${diag.partialWrites}")
@@ -819,6 +868,8 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             etSystemPrompt.setText(prefs.systemPrompt)
             Toast.makeText(this, "Restored default Yue Jarvis prompt", Toast.LENGTH_SHORT).show()
         }
+
+        btnOpenConnectApps.setOnClickListener { showConnectAppsDialog() }
 
         btnInspectPhoneApps.setOnClickListener {
             val count = phoneAgentExecutor.countLauncherApps()
@@ -949,6 +1000,162 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
         binding.transcriptScroll.post {
             binding.transcriptScroll.fullScroll(View.FOCUS_DOWN)
         }
+    }
+
+    private fun showConnectAppsDialog() {
+        val accOn = YueAccessibilityService.isEnabled(this)
+        val notifOn = YueNotificationListener.isEnabled(this)
+        val gmailLinked = prefs.gmailAccessToken.isNotBlank()
+        val connectors = connectedAppsRepository.getAll()
+
+        val summary = buildString {
+            appendLine("Connect Android permissions & external apps so Yue works like Jarvis / Hermes:")
+            appendLine()
+            appendLine("1. Screen Control Agent (Accessibility): ${if (accOn) "ENABLED" else "OFF"}")
+            appendLine("   -> Lets Yue go inside WhatsApp/YouTube/Gmail, inspect screen, tap buttons, type & scroll.")
+            appendLine()
+            appendLine("2. Notification & Email Alert Reader: ${if (notifOn) "ENABLED" else "OFF"}")
+            appendLine("   -> Lets Yue read incoming Gmail, WhatsApp, Telegram & SMS alerts.")
+            appendLine()
+            appendLine("3. Gmail Inbox API (OAuth): ${if (gmailLinked) "CONNECTED" else "NOT LINKED"}")
+            appendLine("   -> Read & send Gmail directly by voice (requires Google Sign-In/OAuth client in Firebase project).")
+            appendLine()
+            append("4. External App Webhooks (n8n / Hermes / Slack): ${connectors.size} connected")
+        }
+
+        val options = arrayOf(
+            if (accOn) "Accessibility Agent (Active - Open Settings)" else "Enable Accessibility Screen Agent",
+            if (notifOn) "Notification Reader (Active - Open Settings)" else "Enable Notification & Email Reader",
+            if (gmailLinked) "Refresh Gmail Inbox Permission" else "Connect Gmail Inbox (OAuth)",
+            "+ Add External App / Webhook (n8n / Hermes)",
+            "Manage Connected Webhooks (${connectors.size})"
+        )
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+        container.addView(
+            TextView(this).apply {
+                text = summary
+                textSize = 12f
+                setPadding(0, 0, 0, 16)
+            }
+        )
+        for ((idx, label) in options.withIndex()) {
+            val btn = Button(this).apply {
+                text = label
+                isAllCaps = false
+                setOnClickListener {
+                    when (idx) {
+                        0 -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        1 -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        2 -> authorizeGmailInbox()
+                        3 -> showAddConnectorDialog()
+                        4 -> showManageConnectorsDialog()
+                    }
+                }
+            }
+            container.addView(btn)
+        }
+
+        val scroll = android.widget.ScrollView(this).apply { addView(container) }
+        AlertDialog.Builder(this)
+            .setTitle("Yue Jarvis • Connect Apps")
+            .setView(scroll)
+            .setPositiveButton("Done") { _, _ -> refreshJarvisGreetingAndHud() }
+            .show()
+    }
+
+    private fun authorizeGmailInbox() {
+        Toast.makeText(this, "Requesting Gmail permission…", Toast.LENGTH_SHORT).show()
+        uiScope.launch {
+            when (val res = GmailApiClient.authorizeOrRefresh(this@MainActivity, prefs)) {
+                is GmailAuthOutcome.Authorized -> {
+                    refreshJarvisGreetingAndHud()
+                    settingsRefreshHook?.invoke()
+                    Toast.makeText(this@MainActivity, "Gmail Inbox authorized!", Toast.LENGTH_LONG).show()
+                }
+                is GmailAuthOutcome.NeedsConsent -> {
+                    val req = IntentSenderRequest.Builder(res.pendingIntent.intentSender).build()
+                    gmailAuthLauncher.launch(req)
+                }
+                is GmailAuthOutcome.Failed -> {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Gmail OAuth: ${res.message}. Tip: Enable Notification Reader as an instant fallback!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun showAddConnectorDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+        val etName = EditText(this).apply { hint = "App / Workflow Name (e.g. Hermes, n8n, Slack)" }
+        val etUrl = EditText(this).apply {
+            hint = "Webhook URL (https://...)"
+            inputType = InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val spMethod = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("POST", "GET"))
+        }
+        val etToken = EditText(this).apply {
+            hint = "Bearer Token (optional)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val etDesc = EditText(this).apply { hint = "What does this connector do?" }
+
+        box.addView(etName)
+        box.addView(etUrl)
+        box.addView(spMethod)
+        box.addView(etToken)
+        box.addView(etDesc)
+
+        AlertDialog.Builder(this)
+            .setTitle("Connect External App / Webhook")
+            .setView(box)
+            .setPositiveButton("Connect") { _, _ ->
+                val name = etName.text.toString().trim()
+                val url = etUrl.text.toString().trim()
+                if (name.isBlank() || url.isBlank()) {
+                    Toast.makeText(this, "Name and URL are required", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                connectedAppsRepository.addOrUpdate(
+                    name = name,
+                    url = url,
+                    method = spMethod.selectedItem.toString(),
+                    bearerToken = etToken.text.toString(),
+                    description = etDesc.text.toString()
+                )
+                refreshJarvisGreetingAndHud()
+                Toast.makeText(this, "Connected '$name' to Yue Jarvis!", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showManageConnectorsDialog() {
+        val items = connectedAppsRepository.getAll()
+        if (items.isEmpty()) {
+            Toast.makeText(this, "No custom webhooks connected yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = items.map { "${it.name} (${it.method}) — ${it.url}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Connected External Apps (Tap to Remove)")
+            .setItems(labels) { _, which ->
+                val target = items[which]
+                connectedAppsRepository.removeByName(target.name)
+                Toast.makeText(this, "Disconnected ${target.name}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     // ── GeminiLiveClient.Listener ──
@@ -1090,6 +1297,7 @@ class MainActivity : AppCompatActivity(), GeminiLiveClient.Listener {
             audioEngine.stopRecording()
             binding.jarvisOrbView.setOrbState(JarvisOrbView.OrbState.IDLE)
             setStatus("Error: $message", R.color.accent_red)
+            appendLine("[Live Socket Error: $message]")
             binding.btnMic.setImageResource(R.drawable.ic_mic_off)
             Toast.makeText(this, "Gemini Live error: $message", Toast.LENGTH_LONG).show()
             settingsRefreshHook?.invoke()

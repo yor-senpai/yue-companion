@@ -31,47 +31,95 @@ class GeminiLiveClient(
         .build()
 
     @Volatile
-    private var webSocket: WebSocket? = null
+    private var activeSocket: WebSocket? = null
 
     @Volatile
     private var isSetupDone = false
 
+    @Volatile
+    private var isConnectingFlag = false
+
+    @Volatile
+    private var currentModel = ""
+
+    @Volatile
+    var lastWsStatus: String = "Idle"
+        private set
+
     val isReady: Boolean
-        get() = webSocket != null && isSetupDone
+        get() = activeSocket != null && isSetupDone
+
+    val isConnectingNow: Boolean
+        get() = activeSocket != null && isConnectingFlag && !isSetupDone
 
     fun connect(apiKey: String, model: String, voice: String, systemPrompt: String) {
         disconnect()
         isSetupDone = false
+        isConnectingFlag = true
+        currentModel = model
+        lastWsStatus = "Connecting ($model)…"
 
         val request = Request.Builder()
             .url(GeminiLiveProtocol.buildEndpointUrl(apiKey))
             .build()
 
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        lateinit var createdSocket: WebSocket
+        createdSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== activeSocket) return
+                lastWsStatus = "Socket open, sending setup…"
                 val setupPayload = GeminiLiveProtocol.buildSetupJson(model, voice, systemPrompt)
                 webSocket.send(setupPayload)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== activeSocket) return
                 handleJsonMessage(text)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (webSocket !== activeSocket) return
                 handleJsonMessage(bytes.utf8())
             }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== activeSocket) return
                 isSetupDone = false
+                isConnectingFlag = false
+                val msg = reason.ifBlank { "Closing ($code)" }
+                lastWsStatus = "Server closing ($code): $msg"
+                if (code != 1000) {
+                    listener.onError("WebSocket closed ($code): $msg")
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== activeSocket) return
+                isSetupDone = false
+                isConnectingFlag = false
+                activeSocket = null
                 val codeInfo = response?.code?.let { " (HTTP $it)" } ?: ""
-                listener.onError("${t.message ?: "Connection failed"}$codeInfo")
+                val msg = "${t.message ?: "Connection failed"}$codeInfo"
+                lastWsStatus = "Failure: $msg"
+                listener.onError(msg)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                // Ignore late callbacks from previously replaced/closed sockets!
+                if (webSocket !== activeSocket) return
                 isSetupDone = false
-                listener.onClosed(reason.ifBlank { "Closed ($code)" })
+                isConnectingFlag = false
+                activeSocket = null
+                val msg = reason.ifBlank { "Closed ($code)" }
+                lastWsStatus = "Closed ($code): $msg"
+                if (code != 1000 && code != 1001) {
+                    listener.onError("WebSocket closed ($code): $msg")
+                } else {
+                    listener.onClosed(msg)
+                }
             }
         })
+        activeSocket = createdSocket
     }
 
     private fun handleJsonMessage(rawJson: String) {
@@ -81,6 +129,8 @@ class GeminiLiveClient(
                 when (event) {
                     is LiveServerEvent.SetupComplete -> {
                         isSetupDone = true
+                        isConnectingFlag = false
+                        lastWsStatus = "SetupComplete (Ready)"
                         listener.onConnected()
                     }
                     is LiveServerEvent.AudioChunk ->
@@ -90,38 +140,49 @@ class GeminiLiveClient(
                     is LiveServerEvent.ModelText -> listener.onOutputTranscript(event.text)
                     is LiveServerEvent.ToolCall ->
                         listener.onToolCall(event.callId, event.name, event.args)
+                    is LiveServerEvent.ServerError -> {
+                        lastWsStatus = "ServerError: ${event.message}"
+                        listener.onError(event.message)
+                    }
                     is LiveServerEvent.Interrupted -> listener.onInterrupted()
                     is LiveServerEvent.TurnComplete -> listener.onTurnComplete()
                 }
             }
         } catch (e: Exception) {
+            lastWsStatus = "Parse error: ${e.message}"
             listener.onError("Parse error: ${e.message}")
         }
     }
 
     fun sendAudioChunk(pcm16kBytes: ByteArray, length: Int) {
-        if (!isReady || length <= 0) return
-        webSocket?.send(GeminiLiveProtocol.buildAudioChunkJson(pcm16kBytes, length))
+        val sock = activeSocket ?: return
+        if (!isSetupDone || length <= 0) return
+        sock.send(GeminiLiveProtocol.buildAudioChunkJson(pcm16kBytes, length, currentModel))
     }
 
     fun sendAudioStreamEnd() {
-        if (!isReady) return
-        webSocket?.send(GeminiLiveProtocol.buildAudioStreamEndJson())
+        val sock = activeSocket ?: return
+        if (!isSetupDone) return
+        sock.send(GeminiLiveProtocol.buildAudioStreamEndJson())
     }
 
     fun sendTextMessage(text: String) {
-        if (!isReady || text.isBlank()) return
-        webSocket?.send(GeminiLiveProtocol.buildTextTurnJson(text.trim()))
+        val sock = activeSocket ?: return
+        if (!isSetupDone || text.isBlank()) return
+        sock.send(GeminiLiveProtocol.buildTextTurnJson(text.trim()))
     }
 
     fun sendToolResponse(callId: String, name: String, resultMessage: String) {
-        if (webSocket == null) return
-        webSocket?.send(GeminiLiveProtocol.buildToolResponseJson(callId, name, resultMessage))
+        val sock = activeSocket ?: return
+        sock.send(GeminiLiveProtocol.buildToolResponseJson(callId, name, resultMessage))
     }
 
     fun disconnect() {
         isSetupDone = false
-        webSocket?.close(1000, "Client closed")
-        webSocket = null
+        isConnectingFlag = false
+        val old = activeSocket
+        activeSocket = null
+        lastWsStatus = "Disconnected"
+        old?.close(1000, "Client closed")
     }
 }

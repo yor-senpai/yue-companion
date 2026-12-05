@@ -329,12 +329,17 @@ class MemoryRepository(
         val snapshot = getAll().take(35)
         val activeMode = prefs.agentMode
         val folderLabel = prefs.localMemoryFolderLabel.ifBlank { "Internal notes fallback" }
+        val accState = if (YueAccessibilityService.isEnabled(context)) "Enabled" else "Off"
+        val notifState = if (YueNotificationListener.isEnabled(context)) "Enabled" else "Off"
+        val gmailState = if (prefs.gmailAccessToken.isNotBlank()) "Authorized" else "Not linked"
+        val connectorCount = ConnectedAppsHelper.parseConnectors(prefs.connectedAppsJson).size
 
         return buildString {
             append(basePrompt.trim())
             append("\n\n[ACTIVE JARVIS AGENT MODE: ${activeMode.title}]")
             append("\n${activeMode.promptDirective}")
             append("\nNotes & Memory Folder: $folderLabel")
+            append("\nPhone Agent Links: Accessibility=$accState | Notifications=$notifState | Gmail=$gmailState | External Connectors=$connectorCount")
             append("\n\n[YUE PERSONAL MEMORY BRAIN]")
             if (user != null) {
                 val acctName = user.displayName ?: ""

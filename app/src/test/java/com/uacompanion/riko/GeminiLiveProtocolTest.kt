@@ -230,4 +230,70 @@ class GeminiLiveProtocolTest {
         val loud = byteArrayOf(0x00, 0x40, 0x00, 0x40)
         assertTrue(AudioEngine.computePcm16Rms(loud) > 0.5f)
     }
+
+    @Test
+    fun buildSetupJson_omitsEmptyParametersObjectForZeroArgToolsAndMatchesAudioFormat() {
+        val raw = GeminiLiveProtocol.buildSetupJson(
+            model = "models/gemini-2.5-flash-native-audio-preview-12-2025",
+            voiceName = "Aoede",
+            systemPrompt = Prefs.DEFAULT_SYSTEM_PROMPT
+        )
+        val decls = JSONObject(raw)
+            .getJSONObject("setup")
+            .getJSONArray("tools")
+            .getJSONObject(0)
+            .getJSONArray("functionDeclarations")
+
+        val zeroArgTools = (0 until decls.length())
+            .map { decls.getJSONObject(it) }
+            .filter { it.getString("name") in setOf("read_screen", "list_connected_apps", "get_device_status") }
+
+        assertEquals(3, zeroArgTools.size)
+        zeroArgTools.forEach { fn ->
+            assertFalse("Zero-arg tool ${fn.getString("name")} must omit empty parameters", fn.has("parameters"))
+        }
+
+        val chunk25 = JSONObject(
+            GeminiLiveProtocol.buildAudioChunkJson(
+                byteArrayOf(1, 2, 3, 4),
+                model = "models/gemini-2.5-flash-native-audio-preview-12-2025"
+            )
+        ).getJSONObject("realtimeInput")
+        assertTrue(chunk25.has("audio"))
+
+        val chunk20 = JSONObject(
+            GeminiLiveProtocol.buildAudioChunkJson(
+                byteArrayOf(1, 2, 3, 4),
+                model = "models/gemini-2.0-flash-live-001"
+            )
+        ).getJSONObject("realtimeInput")
+        assertTrue(chunk20.has("mediaChunks"))
+
+        val errEvents = GeminiLiveProtocol.parseServerMessage("""{"error":{"message":"Invalid argument"}}""")
+        assertTrue(errEvents.any { it is LiveServerEvent.ServerError && it.message == "Invalid argument" })
+    }
+
+    @Test
+    fun connectedAppsHelper_andGmailApiHelper_workCleanly() {
+        val list = listOf(
+            AppConnector(
+                id = "c1",
+                name = "Hermes",
+                url = "https://example.com/hermes",
+                method = "POST",
+                bearerToken = "tok",
+                description = "Hermes bridge"
+            )
+        )
+        val serialized = ConnectedAppsHelper.serializeConnectors(list)
+        val restored = ConnectedAppsHelper.parseConnectors(serialized)
+        assertEquals(1, restored.size)
+        assertEquals("Hermes", restored[0].name)
+
+        val headers = org.json.JSONArray()
+            .put(JSONObject().put("name", "From").put("value", "boss@example.com"))
+            .put(JSONObject().put("name", "Subject").put("value", "Daily Brief"))
+        assertEquals("boss@example.com", GmailApiHelper.extractHeader(headers, "from"))
+        assertEquals("Daily Brief", GmailApiHelper.extractHeader(headers, "Subject"))
+    }
 }

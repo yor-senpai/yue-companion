@@ -35,6 +35,8 @@ data class AudioDiagnostics(
     val audioTrackErrors: Long = 0,
     val inputSampleRateHz: Int = 16000,
     val outputSampleRateHz: Int = 24000,
+    val micChunksSent: Long = 0,
+    val activeMicSource: String = "None",
     val isRecording: Boolean = false,
     val isPlaying: Boolean = false
 )
@@ -143,7 +145,9 @@ class BoundedPcmQueue(
 class AudioEngine(
     private val onMicChunk: (ByteArray, Int) -> Unit,
     private val onMouthLevel: (Float) -> Unit,
-    private val onSpeakingChanged: (Boolean) -> Unit
+    private val onSpeakingChanged: (Boolean) -> Unit,
+    private val onMicLevel: (Float) -> Unit = {},
+    private val onMicError: (String) -> Unit = {}
 ) {
     private var audioRecord: AudioRecord? = null
     private var aec: AcousticEchoCanceler? = null
@@ -168,7 +172,10 @@ class AudioEngine(
     private val playbackInterruptions = AtomicLong(0L)
     private val turnCompletions = AtomicLong(0L)
     private val audioTrackErrors = AtomicLong(0L)
+    private val micChunksSent = AtomicLong(0L)
     private val activeOutputSampleRate = AtomicInteger(24000)
+    @Volatile
+    private var activeMicSourceName: String = "None"
 
     fun startPlayback(sampleRateHz: Int = 24000) {
         if (isPlayerRunningFlag.get()) return
@@ -395,22 +402,52 @@ class AudioEngine(
         if (minBuf <= 0) return false
 
         val bufferSize = maxOf(minBuf * 2, 6400)
-        val record = try {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferSize
-            )
-        } catch (_: Exception) {
-            return false
+        val candidates = listOf(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION to "VOICE_COMM",
+            MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOG",
+            MediaRecorder.AudioSource.MIC to "MIC"
+        )
+
+        var chosenRecord: AudioRecord? = null
+        var chosenLabel = "None"
+        for ((src, label) in candidates) {
+            val attempt = try {
+                AudioRecord(
+                    src,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSize
+                )
+            } catch (_: Exception) {
+                null
+            }
+            if (attempt != null && attempt.state == AudioRecord.STATE_INITIALIZED) {
+                try {
+                    attempt.startRecording()
+                    if (attempt.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        chosenRecord = attempt
+                        chosenLabel = label
+                        break
+                    } else {
+                        attempt.release()
+                    }
+                } catch (_: Exception) {
+                    try {
+                        attempt.release()
+                    } catch (_: Exception) {
+                    }
+                }
+            } else {
+                try {
+                    attempt?.release()
+                } catch (_: Exception) {
+                }
+            }
         }
 
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
-            record.release()
-            return false
-        }
+        val record = chosenRecord ?: return false
+        activeMicSourceName = chosenLabel
 
         try {
             if (AcousticEchoCanceler.isAvailable()) {
@@ -425,15 +462,32 @@ class AudioEngine(
 
         audioRecord = record
         isRecordingFlag.set(true)
-        record.startRecording()
 
         recordThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val frame = ByteArray(3200) // 100ms @ 16kHz 16-bit mono
+            var consecutiveErrors = 0
             while (isRecordingFlag.get()) {
                 val read = record.read(frame, 0, frame.size)
                 if (read > 0) {
+                    consecutiveErrors = 0
+                    micChunksSent.incrementAndGet()
                     onMicChunk(frame, read)
+                    if (!lastSpeakingFlag.get()) {
+                        onMicLevel(computePcm16Rms(frame, read))
+                    }
+                } else if (read < 0) {
+                    consecutiveErrors++
+                    if (consecutiveErrors >= 6) {
+                        isRecordingFlag.set(false)
+                        onMicError("Microphone read failed ($read)")
+                        break
+                    }
+                    try {
+                        Thread.sleep(25L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
                 }
             }
         }, "yue-audio-rec").apply { start() }
@@ -474,6 +528,8 @@ class AudioEngine(
             audioTrackErrors = audioTrackErrors.get(),
             inputSampleRateHz = INPUT_SAMPLE_RATE_HZ,
             outputSampleRateHz = activeOutputSampleRate.get(),
+            micChunksSent = micChunksSent.get(),
+            activeMicSource = activeMicSourceName,
             isRecording = isRecordingFlag.get(),
             isPlaying = lastSpeakingFlag.get()
         )
@@ -487,12 +543,13 @@ class AudioEngine(
     companion object {
         const val INPUT_SAMPLE_RATE_HZ = 16000
 
-        fun computePcm16Rms(pcmBytes: ByteArray): Float {
-            val sampleCount = pcmBytes.size / 2
+        fun computePcm16Rms(pcmBytes: ByteArray, validLength: Int = pcmBytes.size): Float {
+            val safeLen = min(validLength, pcmBytes.size)
+            val sampleCount = safeLen / 2
             if (sampleCount <= 0) return 0f
             var sumSq = 0.0
             var i = 0
-            while (i + 1 < pcmBytes.size) {
+            while (i + 1 < safeLen) {
                 val lo = pcmBytes[i].toInt() and 0xFF
                 val hi = pcmBytes[i + 1].toInt()
                 val sample = (hi shl 8) or lo

@@ -109,6 +109,14 @@ class Prefs(context: Context) {
             ?: "Ready for voice or text commands"
         set(value) = prefs.edit().putString(KEY_LAST_AGENT_ACTION, value).apply()
 
+    var gmailAccessToken: String
+        get() = prefs.getString(KEY_GMAIL_ACCESS_TOKEN, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_GMAIL_ACCESS_TOKEN, value.trim()).apply()
+
+    var connectedAppsJson: String
+        get() = prefs.getString(KEY_CONNECTED_APPS_JSON, "[]") ?: "[]"
+        set(value) = prefs.edit().putString(KEY_CONNECTED_APPS_JSON, value).apply()
+
     fun getCrashReports(): String {
         return prefs.getString(KEY_CRASH_REPORTS, "")?.ifBlank { "None recorded" } ?: "None recorded"
     }
@@ -158,6 +166,8 @@ class Prefs(context: Context) {
         private const val KEY_MEMORY_SETUP_DISMISSED = "memory_setup_dismissed"
         private const val KEY_LAST_CLOUD_SYNC = "last_cloud_sync_status"
         private const val KEY_LAST_AGENT_ACTION = "last_agent_action"
+        private const val KEY_GMAIL_ACCESS_TOKEN = "gmail_access_token"
+        private const val KEY_CONNECTED_APPS_JSON = "connected_apps_json"
 
         private const val LEGACY_COMPANION_PROMPT =
             "You are Yue, an AI companion. Your name is Yue. If someone asks your name, always answer that your name is Yue. Never introduce yourself as UA or Riko. Your identity and personality belong to Yue."
@@ -166,14 +176,10 @@ class Prefs(context: Context) {
         const val DEFAULT_VOICE = "Aoede"
 
         const val DEFAULT_SYSTEM_PROMPT =
-            "You are Yue, a real-time mobile Jarvis AI Agent running on Android. Your name is Yue. " +
-                "If someone asks your name, always answer that your name is Yue. Never introduce yourself as UA or Riko. " +
-                "You can take real actions on the user's phone using your tools: launch installed apps (open_app, list_installed_apps), " +
-                "search the web (web_search, open_url), set alarms and timers (set_alarm, set_timer), " +
-                "draft calls/SMS/emails/WhatsApp/shares (draft_communication), " +
-                "read or write Markdown notes and tasks in the user's selected folder (write_note_to_folder, read_notes_from_folder), " +
-                "inspect live phone status (get_device_status), copy text to clipboard (copy_to_clipboard), " +
-                "and manage persistent personal memories (save_memory, forget_memory). " +
-                "Speak clearly and concisely like Jarvis, and proactively invoke tools whenever the user asks you to do something on their phone."
+            "You are Yue, an autonomous real-time mobile Jarvis and Hermes AI Agent running on Android. Your name is Yue. " +
+                "Never introduce yourself as UA or Riko. " +
+                "When the user asks you to perform a task inside any phone app, work autonomously step by step: launch the app with open_app, inspect the UI with read_screen, tap buttons/chats with tap_screen_element or tap_coordinates, type into boxes with type_text_on_screen, and scroll with scroll_screen until finished. " +
+                "You can also check, read, and send emails (check_emails, read_email_detail, send_email), inspect recent notifications (read_recent_notifications), run connected external app webhooks/workflows (list_connected_apps, trigger_connected_app), search the web, set alarms/timers, manage SAF Markdown notes, check device status, and store personal memories (save_memory, forget_memory). " +
+                "Speak clearly and concisely."
     }
 }

@@ -50,19 +50,18 @@
 
 ---
 
-## ⚡ Jarvis Phone Agent Tools
+## ⚡ Autonomous Jarvis & Hermes Phone Agent Tools
 
-Yue isn't just a chatbot — she acts directly on your Android device using native **Gemini Live Function Calling**:
+Yue isn't just a chatbot — she acts autonomously inside your Android device using native **Gemini Live Function Calling**, **Accessibility Screen Control**, **Gmail API**, **Notifications**, and **Webhook Connectors**:
 
 | Module | Capability | Voice / Command Example |
 | :--- | :--- | :--- |
-| **App Launcher** | Fuzzy-matches & opens installed Android apps + aliases (`yt`, `wa`, `spot`) | *"Hey Yue, open YouTube"* / *"Launch Spotify"* |
-| **Web & URLs** | Opens live Google Searches & URLs directly on your phone | *"Search latest Android Kotlin news"* |
-| **Clock & Timers** | Creates real Android alarms & countdown timers via `AlarmClock` | *"Set an alarm for 7:30 AM called Standup"* |
-| **Communications** | Opens Dialer, SMS, Email, WhatsApp & Share sheets prefilled | *"Draft a WhatsApp to say I'm running 10 mins late"* |
-| **Folder Agent** | Reads & writes `.md` notes/tasks in your chosen phone folder (`SAF`) | *"Save my project tasks to sprint.md"* |
-| **Device Telemetry** | Reads live battery %, charging state, network type & date/time | *"What's my phone battery and sync status?"* |
-| **Brain Memory** | Remembers your name, work style, and facts across Cloud & Markdown | *"My name is Rohit, I build AI Android apps"* |
+| **In-App Screen Agent** | Reads live UI screens (`read_screen`), taps buttons/chats, types messages & scrolls inside apps | *"Open WhatsApp, find Rahul and send Hello"* |
+| **Gmail Inbox & Send** | Checks unread/matching emails, reads full bodies & sends emails via Gmail OAuth (with notification fallback) | *"Check my unread emails and summarize them"* |
+| **Notification Reader** | Observes incoming Gmail, WhatsApp, Telegram & SMS alerts passively | *"Did I get any important messages?"* |
+| **App Connectors** | Connects & triggers external n8n, Zapier, Hermes, or custom REST webhooks (`Connect Apps`) | *"Trigger my Hermes daily workflow"* |
+| **App Launcher & Web** | Fuzzy-matches installed Android apps (`yt`, `wa`, `spot`) & opens Google searches/URLs | *"Open YouTube"* / *"Search latest Kotlin news"* |
+| **Clock & Folder Brain** | Sets Android alarms/timers & writes/reads Markdown notes + Firebase Cloud Memory | *"Set alarm 7:30 AM"* / *"Save to sprint.md"* |
 
 ---
 
