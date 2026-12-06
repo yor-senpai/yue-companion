@@ -197,8 +197,8 @@ class VoiceSessionManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val toolExecutor = Executors.newSingleThreadExecutor()
 
-    private val liveClient = GeminiLiveClient(this)
-    private val audioEngine = AudioEngine(
+    private val liveClient: GeminiLiveClient = GeminiLiveClient(this)
+    private val audioEngine: AudioEngine = AudioEngine(
         context = context,
         onMicChunk = { bytes, len -> liveClient.sendAudioChunk(bytes, len) },
         onUserSpeechStarted = { handleUserSpeechStarted() },
