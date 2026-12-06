@@ -12,24 +12,23 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
-import android.view.MotionEvent
+import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CompoundButton
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -37,15 +36,17 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.material.switchmaterial.SwitchMaterial
 import com.uacompanion.riko.databinding.ActivityMainBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -53,7 +54,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
 
-    private enum class PendingMicAction { NONE, HANDS_FREE, PUSH_TO_TALK, HEY_YUE_TOGGLE }
+    enum class ScreenId {
+        HOME, CHAT, PROFILE, SETTINGS, LIVE_MODEL, STUDIO, GALLERY, MONITOR, ABOUT
+    }
+
+    private enum class PendingMicAction { NONE, START_LIVE_SESSION, HEY_YUE_TOGGLE }
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: Prefs
@@ -70,34 +75,46 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     private val levelDispatchPending = AtomicBoolean(false)
 
     @Volatile
-    private var pendingVoiceLevel: Float = 0f
+    private var pendingLipSync: LipSyncFrame = LipSyncFrame.SILENT
 
     @Volatile
-    private var pendingVoiceSpeaking: Boolean = false
+    private var pendingMicLevel: Float = 0f
 
+    private var activeScreen: ScreenId = ScreenId.HOME
     private var pendingMicAction = PendingMicAction.NONE
     private var latestBackendStatusText = "Direct Gemini Mode"
-    private var isSyncingDropdownSwitches = false
+    private var lastFailedPrompt = ""
+    private var currentCameraMode = "upper"
+    private var currentEmotion = YueEmotion.CALM
+    private var currentAnimLabel = "Idle Breathing"
+    private var isSyncingSettingsSwitches = false
+    private var isSyncingProfileControls = false
+    private var isKeyVisibleInProfile = false
 
-    private val transcriptBuffer = StringBuilder()
+    private val chatMessages = mutableListOf<ChatMessage>()
     private val currentUserTurn = StringBuilder()
     private val currentYueTurn = StringBuilder()
 
-    private var settingsRefreshHook: (() -> Unit)? = null
-    private var profileRefreshHook: (() -> Unit)? = null
+    private val monitorRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (activeScreen == ScreenId.MONITOR && !isActivityPaused.get()) {
+                refreshMonitorScreen()
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
 
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val action = pendingMicAction
             pendingMicAction = PendingMicAction.NONE
-            settingsRefreshHook?.invoke()
+            refreshSettingsScreen()
             if (!granted) {
-                Toast.makeText(this, "Microphone permission is required for voice chat", Toast.LENGTH_LONG).show()
+                showToast("Microphone permission is required for live voice")
                 return@registerForActivityResult
             }
             when (action) {
-                PendingMicAction.HANDS_FREE -> voiceSessionManager.toggleHandsFreeMic()
-                PendingMicAction.PUSH_TO_TALK -> voiceSessionManager.startPushToTalk()
+                PendingMicAction.START_LIVE_SESSION -> startLiveSessionWithForegroundContinuity()
                 PendingMicAction.HEY_YUE_TOGGLE -> enableHeyYueAssistant()
                 PendingMicAction.NONE -> Unit
             }
@@ -109,13 +126,12 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                 ScreenCaptureManager.saveConsent(res.resultCode, res.data)
                 YueAgentForegroundService.startForProjection(this)
                 prefs.screenReadingEnabled = true
-                Toast.makeText(this, "Screen reading enabled cleanly", Toast.LENGTH_SHORT).show()
+                showToast("Screen reading enabled")
             } else {
                 prefs.screenReadingEnabled = false
-                Toast.makeText(this, "Screen reading permission cancelled", Toast.LENGTH_SHORT).show()
+                showToast("Screen reading permission cancelled")
             }
-            syncDropdownSwitches()
-            settingsRefreshHook?.invoke()
+            refreshSettingsScreen()
         }
 
     private val profilePhotoPicker =
@@ -126,6 +142,11 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     private val vrmPickerLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
             if (uri != null) importCustomVrm(uri)
+        }
+
+    private val galleryImportLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) importGalleryMedia(uri)
         }
 
     private val folderPickerLauncher =
@@ -147,16 +168,15 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                     val token = authRes.accessToken.orEmpty()
                     if (token.isNotBlank()) {
                         prefs.gmailAccessToken = token
-                        settingsRefreshHook?.invoke()
-                        Toast.makeText(this, "Gmail Inbox connected!", Toast.LENGTH_LONG).show()
+                        refreshSettingsScreen()
+                        showToast("Gmail Inbox connected!")
                     }
                 } catch (e: Exception) {
-                    Toast.makeText(this, "Gmail auth error: ${e.message}", Toast.LENGTH_LONG).show()
+                    showToast("Gmail auth error: ${e.message}")
                 }
             }
         }
 
-    @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
@@ -179,6 +199,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         )
 
         voiceSessionManager = VoiceSessionManager(
+            context = this,
             prefs = prefs,
             buildSystemPrompt = { memoryRepository.buildEnrichedSystemPrompt(prefs.systemPrompt) },
             executeToolAsync = { _, name, args -> executeToolAndLog(name, args) },
@@ -188,8 +209,16 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         vrmAvatarController = VrmAvatarController(
             context = this,
             prefs = prefs,
-            container = binding.vrmContainer,
-            onStatusUpdate = { _ -> mainHandler.post { settingsRefreshHook?.invoke() } }
+            initialContainer = binding.incHome.vrmHomeSlot,
+            onStatusUpdate = { _ ->
+                mainHandler.post {
+                    refreshVrmUiMetadata()
+                    if (activeScreen == ScreenId.MONITOR) refreshMonitorScreen()
+                }
+            },
+            onCrashStateChanged = { crashed, msg ->
+                mainHandler.post { updateVrmCrashUi(crashed, msg) }
+            }
         )
 
         YueAccessibilityService.onAutomationStateChanged = { active, step ->
@@ -204,23 +233,1448 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         if (FirebaseBackend.currentUser(this, prefs) != null) {
             memoryRepository.syncWithCloudAndFolder {
                 runOnUiThread {
-                    profileRefreshHook?.invoke()
-                    settingsRefreshHook?.invoke()
+                    refreshProfileScreen()
+                    refreshSettingsScreen()
                 }
             }
         }
 
-        setupControls()
+        seedInitialChatMessage()
+        setupDrawerNavigation()
+        setupHomeScreen()
+        setupChatScreen()
+        setupProfileScreen()
+        setupSettingsScreen()
+        setupLiveModelScreen()
+        setupStudioScreen()
+        setupMonitorScreen()
+        setupGalleryScreen()
+        setupAboutScreen()
+        setupBackNavigation()
+
         applyThemePreset(prefs.themePreset)
-        vrmAvatarController.syncEnabledState()
-        syncDropdownSwitches()
+        applyOrbProfile(prefs.orbProfile)
+        binding.incHome.jarvisOrbView.setReducedMotion(prefs.reducedMotion)
+        updateHomeAvatarViewMode()
+        refreshAllScreens()
         updateVoiceUiState(VoiceSessionState.IDLE, null)
         checkOptionalBackendHealth()
+    }
 
-        if (prefs.apiKey.isBlank()) {
-            mainHandler.postDelayed({ showProfileAndMemoryDialog() }, 350L)
+    private fun seedInitialChatMessage() {
+        chatMessages.add(
+            ChatMessage(
+                id = "m-welcome",
+                sender = ChatMessage.Sender.YUE,
+                text = "Welcome to Yue 2.0. Tap Start Live Session for hands-free voice, touch the orb to interact, or switch into 3D VRM mode.",
+                time = nowTime(),
+                toolBadge = "Yue 2.0 · Gemini Live Ready"
+            )
+        )
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    binding.drawerOverlay.visibility == View.VISIBLE -> closeDrawer()
+                    binding.incHome.homeChatSheet.visibility == View.VISIBLE ->
+                        binding.incHome.homeChatSheet.visibility = View.GONE
+                    activeScreen != ScreenId.HOME -> navigateTo(ScreenId.HOME)
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        })
+    }
+
+    // ── Navigation Drawer & Screen Routing ──
+
+    private fun setupDrawerNavigation() {
+        binding.btnCloseDrawer.setOnClickListener { closeDrawer() }
+        binding.drawerBackdrop.setOnClickListener { closeDrawer() }
+
+        binding.navOrb.setOnClickListener { navigateTo(ScreenId.HOME) }
+        binding.navChat.setOnClickListener { navigateTo(ScreenId.CHAT) }
+        binding.navProfile.setOnClickListener { navigateTo(ScreenId.PROFILE) }
+        binding.navLive.setOnClickListener { navigateTo(ScreenId.LIVE_MODEL) }
+        binding.navStudio.setOnClickListener { navigateTo(ScreenId.STUDIO) }
+        binding.navGallery.setOnClickListener { navigateTo(ScreenId.GALLERY) }
+        binding.navMonitor.setOnClickListener { navigateTo(ScreenId.MONITOR) }
+        binding.navSettings.setOnClickListener { navigateTo(ScreenId.SETTINGS) }
+        binding.navAbout.setOnClickListener { navigateTo(ScreenId.ABOUT) }
+
+        binding.btnStopAutomation.setOnClickListener {
+            YueAccessibilityService.stopAutomation()
+            ScreenCaptureManager.clearConsent()
+            binding.automationBanner.visibility = View.GONE
+            showToast("Screen automation stopped")
         }
     }
+
+    private fun openDrawer() {
+        binding.drawerOverlay.visibility = View.VISIBLE
+    }
+
+    private fun closeDrawer() {
+        binding.drawerOverlay.visibility = View.GONE
+    }
+
+    private fun navigateTo(target: ScreenId) {
+        activeScreen = target
+        closeDrawer()
+        binding.incHome.homeChatSheet.visibility = View.GONE
+
+        binding.incHome.root.visibility = if (target == ScreenId.HOME) View.VISIBLE else View.GONE
+        binding.incChat.root.visibility = if (target == ScreenId.CHAT) View.VISIBLE else View.GONE
+        binding.incProfile.root.visibility = if (target == ScreenId.PROFILE) View.VISIBLE else View.GONE
+        binding.incSettings.root.visibility = if (target == ScreenId.SETTINGS) View.VISIBLE else View.GONE
+        binding.incLiveModel.root.visibility = if (target == ScreenId.LIVE_MODEL) View.VISIBLE else View.GONE
+        binding.incStudio.root.visibility = if (target == ScreenId.STUDIO) View.VISIBLE else View.GONE
+        binding.incGallery.root.visibility = if (target == ScreenId.GALLERY) View.VISIBLE else View.GONE
+        binding.incMonitor.root.visibility = if (target == ScreenId.MONITOR) View.VISIBLE else View.GONE
+        binding.incAbout.root.visibility = if (target == ScreenId.ABOUT) View.VISIBLE else View.GONE
+
+        updateDrawerHighlight(target)
+
+        val orbVisible = target == ScreenId.HOME && !prefs.homeVrmMode && !isActivityPaused.get()
+        binding.incHome.jarvisOrbView.setPaused(!orbVisible)
+
+        // Attach single isolated VRM WebView to active VRM container (never duplicate WebViews!)
+        when {
+            target == ScreenId.LIVE_MODEL -> {
+                vrmAvatarController.attachToContainer(binding.incLiveModel.vrmLiveSlot, true)
+                vrmAvatarController.setPaused(isActivityPaused.get())
+            }
+            target == ScreenId.STUDIO -> {
+                vrmAvatarController.attachToContainer(binding.incStudio.vrmStudioSlot, true)
+                vrmAvatarController.setPaused(isActivityPaused.get())
+            }
+            target == ScreenId.HOME && prefs.homeVrmMode -> {
+                vrmAvatarController.attachToContainer(binding.incHome.vrmHomeSlot, true)
+                vrmAvatarController.setPaused(isActivityPaused.get())
+            }
+            else -> {
+                vrmAvatarController.attachToContainer(binding.incHome.vrmHomeSlot, false)
+            }
+        }
+
+        mainHandler.removeCallbacks(monitorRefreshRunnable)
+        when (target) {
+            ScreenId.CHAT -> renderChatLists()
+            ScreenId.PROFILE -> refreshProfileScreen()
+            ScreenId.SETTINGS -> refreshSettingsScreen()
+            ScreenId.STUDIO -> refreshStudioScreen()
+            ScreenId.GALLERY -> renderGalleryScreen()
+            ScreenId.MONITOR -> {
+                refreshMonitorScreen()
+                mainHandler.postDelayed(monitorRefreshRunnable, 1000L)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun updateDrawerHighlight(target: ScreenId) {
+        val map = mapOf(
+            ScreenId.HOME to binding.navOrb,
+            ScreenId.CHAT to binding.navChat,
+            ScreenId.PROFILE to binding.navProfile,
+            ScreenId.LIVE_MODEL to binding.navLive,
+            ScreenId.STUDIO to binding.navStudio,
+            ScreenId.GALLERY to binding.navGallery,
+            ScreenId.MONITOR to binding.navMonitor,
+            ScreenId.SETTINGS to binding.navSettings,
+            ScreenId.ABOUT to binding.navAbout
+        )
+        for ((screen, row) in map) {
+            val active = screen == target
+            if (active) row.setBackgroundResource(R.drawable.bg_yue_drawer_item_active)
+            else row.background = null
+            val tv = row.getChildAt(1) as? TextView
+            tv?.setTextColor(
+                if (active) prefs.themePreset.textPrimaryColor else prefs.themePreset.textSecondaryColor
+            )
+        }
+    }
+
+    // ── Home Screen ──
+
+    private fun setupHomeScreen() {
+        val h = binding.incHome
+        h.btnOpenDrawer.setOnClickListener { openDrawer() }
+        h.btnHomeProfile.setOnClickListener { navigateTo(ScreenId.PROFILE) }
+        h.btnHomeSettings.setOnClickListener { navigateTo(ScreenId.SETTINGS) }
+        h.btnHomeOpenLiveVrm.setOnClickListener { navigateTo(ScreenId.LIVE_MODEL) }
+
+        h.btnHomeToggleAvatar.setOnClickListener {
+            if (!prefs.vrmEnabled) {
+                prefs.vrmEnabled = true
+            }
+            prefs.homeVrmMode = !prefs.homeVrmMode
+            updateHomeAvatarViewMode()
+            if (activeScreen == ScreenId.HOME) {
+                navigateTo(ScreenId.HOME)
+            }
+        }
+
+        h.btnExpandHomeChat.setOnClickListener {
+            val open = h.homeChatSheet.visibility != View.VISIBLE
+            if (open) renderChatLists()
+            h.homeChatSheet.visibility = if (open) View.VISIBLE else View.GONE
+        }
+        h.btnCloseHomeSheet.setOnClickListener { h.homeChatSheet.visibility = View.GONE }
+        h.btnSheetOpenFullChat.setOnClickListener { navigateTo(ScreenId.CHAT) }
+
+        // Prominent Live Session Start / End Toggle (Part 1 & Part 8)
+        h.btnLiveSessionToggle.setOnClickListener { handleLiveSessionToggleClick() }
+
+        // Tap-only Mic Button (NEVER Push-To-Talk!)
+        h.btnHomeMic.setOnClickListener { handleMicButtonTap() }
+
+        h.btnHomeSpeaker.setOnClickListener {
+            val nextMuted = !voiceSessionManager.isSpeakerMuted()
+            voiceSessionManager.setSpeakerMuted(nextMuted)
+            updateSpeakerIcon(nextMuted)
+            showToast(if (nextMuted) "Voice output muted" else "Voice output on")
+        }
+
+        h.btnHomeRestartAvatar.setOnClickListener {
+            vrmAvatarController.restartAvatar()
+            showToast("Restarting 3D Avatar...")
+        }
+
+        h.btnHomeQuickActions.setOnClickListener { showQuickVisionAndMusicMenu() }
+        h.btnHomeSend.setOnClickListener { sendMessageFromInput(h.homeChatInput) }
+        h.homeChatInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                sendMessageFromInput(h.homeChatInput)
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    private fun updateHomeAvatarViewMode() {
+        val h = binding.incHome
+        val vrmOnHome = prefs.homeVrmMode && prefs.vrmEnabled
+        h.btnHomeToggleAvatar.text = if (vrmOnHome) "3D VRM" else "Orb"
+        h.jarvisOrbView.visibility = if (vrmOnHome) View.GONE else View.VISIBLE
+        h.vrmHomeSlot.visibility = if (vrmOnHome) View.VISIBLE else View.GONE
+        h.orbTouchHint.text = if (vrmOnHome) {
+            "Drag to orbit 3D Yue · tap Orb above to switch"
+        } else {
+            "Touch & drag orb · reacts to voice"
+        }
+    }
+
+    private fun handleLiveSessionToggleClick() {
+        if (voiceSessionManager.isLiveSessionOn()) {
+            voiceSessionManager.endLiveSession()
+            if (!prefs.screenReadingEnabled && !prefs.heyYueEnabled) {
+                YueAgentForegroundService.stop(this)
+            }
+            return
+        }
+        if (prefs.apiKey.isBlank()) {
+            showToast("Enter your Gemini API Key first")
+            navigateTo(ScreenId.PROFILE)
+            return
+        }
+        if (!hasMicPermission()) {
+            pendingMicAction = PendingMicAction.START_LIVE_SESSION
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        startLiveSessionWithForegroundContinuity()
+    }
+
+    private fun startLiveSessionWithForegroundContinuity() {
+        if (voiceSessionManager.startLiveSession()) {
+            if (prefs.heyYueEnabled || prefs.bubbleOnHeyYue) {
+                try {
+                    YueAgentForegroundService.startForAssistant(this)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun handleMicButtonTap() {
+        if (prefs.apiKey.isBlank()) {
+            showToast("Enter your Gemini API Key first")
+            navigateTo(ScreenId.PROFILE)
+            return
+        }
+        if (!hasMicPermission()) {
+            pendingMicAction = PendingMicAction.START_LIVE_SESSION
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (!voiceSessionManager.isLiveSessionOn()) {
+            startLiveSessionWithForegroundContinuity()
+        } else {
+            val micActive = voiceSessionManager.toggleMicMute()
+            showToast(if (micActive) "Microphone active" else "Microphone muted")
+            updateVoiceUiState(voiceSessionManager.currentState, null)
+        }
+    }
+
+    private fun updateSpeakerIcon(muted: Boolean) {
+        binding.incHome.btnHomeSpeaker.setImageResource(
+            if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_on
+        )
+    }
+
+    // ── Chat Screen ──
+
+    private fun setupChatScreen() {
+        val c = binding.incChat
+        c.btnChatBack.setOnClickListener { navigateTo(ScreenId.HOME) }
+        c.btnChatMenu.setOnClickListener { openDrawer() }
+        c.btnChatLiveToggle.setOnClickListener { handleLiveSessionToggleClick() }
+        c.btnChatClear.setOnClickListener {
+            chatMessages.clear()
+            currentUserTurn.clear()
+            currentYueTurn.clear()
+            seedInitialChatMessage()
+            renderChatLists()
+            showToast("Conversation cleared")
+        }
+        c.btnChatConnectApps.setOnClickListener { showConnectAppsDialog() }
+        c.btnChatRetry.setOnClickListener {
+            if (lastFailedPrompt.isNotBlank()) {
+                c.chatToolBanner.visibility = View.GONE
+                voiceSessionManager.sendTextTurn(lastFailedPrompt)
+            } else {
+                handleLiveSessionToggleClick()
+            }
+        }
+        c.btnChatSend.setOnClickListener { sendMessageFromInput(c.chatInput) }
+        c.chatInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                sendMessageFromInput(c.chatInput)
+                true
+            } else {
+                false
+            }
+        }
+        c.btnChatNavOrb.setOnClickListener { navigateTo(ScreenId.HOME) }
+        c.btnChatNavLive.setOnClickListener { navigateTo(ScreenId.LIVE_MODEL) }
+        c.btnChatNavProfile.setOnClickListener { navigateTo(ScreenId.PROFILE) }
+    }
+
+    private fun sendMessageFromInput(inputField: EditText) {
+        val text = inputField.text.toString().trim()
+        if (text.isEmpty()) return
+        if (prefs.apiKey.isBlank()) {
+            showToast("Enter your Gemini API Key in Profile & Memory")
+            navigateTo(ScreenId.PROFILE)
+            return
+        }
+        inputField.setText("")
+        lastFailedPrompt = text
+        appendChatMessage(ChatMessage.Sender.USER, text)
+
+        val saved = memoryRepository.ingestUserUtterance(text, "text")
+        if (saved.isNotEmpty()) {
+            appendChatMessage(
+                ChatMessage.Sender.SYSTEM,
+                "Saved memory: ${saved.joinToString { it.content }}"
+            )
+        }
+        binding.incChat.chatToolBanner.visibility = View.VISIBLE
+        binding.incChat.chatToolBannerText.text = "Sending via Gemini Live…"
+        binding.incChat.btnChatRetry.visibility = View.GONE
+        voiceSessionManager.sendTextTurn(text)
+    }
+
+    private fun appendChatMessage(
+        sender: ChatMessage.Sender,
+        text: String,
+        toolBadge: String? = null,
+        isError: Boolean = false
+    ) {
+        if (text.isBlank()) return
+        chatMessages.add(
+            ChatMessage(
+                id = "msg-${System.currentTimeMillis()}-${chatMessages.size}",
+                sender = sender,
+                text = text.trim(),
+                time = nowTime(),
+                toolBadge = toolBadge,
+                isError = isError
+            )
+        )
+        if (chatMessages.size > 120) {
+            chatMessages.removeAt(0)
+        }
+        if (sender == ChatMessage.Sender.YUE || isError) {
+            binding.incHome.homeSpeechText.text = text.trim()
+        }
+        renderChatLists()
+    }
+
+    private fun renderChatLists() {
+        val preset = prefs.themePreset
+        renderBubbleList(binding.incChat.chatMessagesList, chatMessages, preset, includeStreaming = true)
+        renderBubbleList(binding.incHome.homeSheetMessages, chatMessages.takeLast(10), preset, includeStreaming = true)
+
+        binding.incChat.chatScroll.post {
+            binding.incChat.chatScroll.fullScroll(View.FOCUS_DOWN)
+        }
+        binding.incHome.homeSheetScroll.post {
+            binding.incHome.homeSheetScroll.fullScroll(View.FOCUS_DOWN)
+        }
+    }
+
+    private fun renderBubbleList(
+        container: LinearLayout,
+        items: List<ChatMessage>,
+        preset: YueThemePreset,
+        includeStreaming: Boolean
+    ) {
+        container.removeAllViews()
+        val displayItems = items.toMutableList()
+        if (includeStreaming) {
+            if (currentUserTurn.isNotEmpty()) {
+                displayItems.add(
+                    ChatMessage("stream-u", ChatMessage.Sender.USER, currentUserTurn.toString(), "Speaking…")
+                )
+            }
+            if (currentYueTurn.isNotEmpty()) {
+                displayItems.add(
+                    ChatMessage("stream-y", ChatMessage.Sender.YUE, currentYueTurn.toString(), "Speaking…")
+                )
+            }
+        }
+
+        for (msg in displayItems) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.bottomMargin = 18
+                layoutParams = lp
+                gravity = when (msg.sender) {
+                    ChatMessage.Sender.USER -> Gravity.END
+                    ChatMessage.Sender.SYSTEM -> Gravity.CENTER_HORIZONTAL
+                    ChatMessage.Sender.YUE -> Gravity.START
+                }
+            }
+
+            if (msg.sender == ChatMessage.Sender.SYSTEM) {
+                val sysPill = TextView(this).apply {
+                    text = msg.text
+                    textSize = 11f
+                    setTextColor(if (msg.isError) Color.parseColor("#FDA4AF") else preset.orbCoreLight)
+                    setBackgroundResource(R.drawable.bg_yue_glass_pill)
+                    setPadding(24, 10, 24, 10)
+                }
+                row.addView(sysPill)
+            } else {
+                if (!msg.toolBadge.isNullOrBlank()) {
+                    val badge = TextView(this).apply {
+                        text = msg.toolBadge
+                        textSize = 10f
+                        setTextColor(preset.orbCoreLight)
+                        setBackgroundResource(R.drawable.bg_yue_glass_pill)
+                        setPadding(18, 6, 18, 6)
+                        val blp = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        )
+                        blp.bottomMargin = 6
+                        layoutParams = blp
+                    }
+                    row.addView(badge)
+                }
+
+                val bubble = TextView(this).apply {
+                    text = msg.text
+                    textSize = 13.5f
+                    setLineSpacing(4f, 1f)
+                    setPadding(28, 20, 28, 20)
+                    setTextIsSelectable(true)
+                    maxWidth = (resources.displayMetrics.widthPixels * 0.78f).toInt()
+                    if (msg.sender == ChatMessage.Sender.USER) {
+                        setBackgroundResource(R.drawable.bg_yue_bubble_user)
+                        setTextColor(Color.WHITE)
+                    } else {
+                        setBackgroundResource(R.drawable.bg_yue_surface_card)
+                        setTextColor(if (msg.isError) Color.parseColor("#FDA4AF") else preset.textPrimaryColor)
+                    }
+                }
+                val timeTv = TextView(this).apply {
+                    text = msg.time
+                    textSize = 10f
+                    setTextColor(preset.textMutedColor)
+                    setPadding(6, 4, 6, 0)
+                }
+                row.addView(bubble)
+                row.addView(timeTv)
+            }
+            container.addView(row)
+        }
+    }
+
+    // ── Profile & Memory Screen ──
+
+    private fun setupProfileScreen() {
+        val p = binding.incProfile
+        p.btnProfileBack.setOnClickListener { navigateTo(ScreenId.HOME) }
+        p.ivProfilePhoto.setOnClickListener { profilePhotoPicker.launch("image/*") }
+
+        p.accPersonalHeader.setOnClickListener { toggleVisibility(p.accPersonalBody) }
+        p.accVoiceHeader.setOnClickListener { toggleVisibility(p.accVoiceBody) }
+        p.accGeminiHeader.setOnClickListener { toggleVisibility(p.accGeminiBody) }
+        p.accMemoryHeader.setOnClickListener { toggleVisibility(p.accMemoryBody) }
+        p.accRoutinesHeader.setOnClickListener { toggleVisibility(p.accRoutinesBody) }
+        p.accAccountHeader.setOnClickListener { toggleVisibility(p.accAccountBody) }
+
+        p.spProfileVoice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, Prefs.SUPPORTED_VOICES)
+        p.spProfileModel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, Prefs.SUPPORTED_MODELS)
+        p.spProfileAgentMode.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            JarvisAgentMode.entries.map { it.title }
+        )
+
+        p.btnToggleApiKeyVis.setOnClickListener {
+            isKeyVisibleInProfile = !isKeyVisibleInProfile
+            p.etProfileApiKey.inputType = if (isKeyVisibleInProfile) {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            } else {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            p.etProfileApiKey.setSelection(p.etProfileApiKey.text?.length ?: 0)
+            p.btnToggleApiKeyVis.text = if (isKeyVisibleInProfile) "Hide" else "Show"
+        }
+
+        p.btnResetPrompt.setOnClickListener {
+            prefs.resetSystemPromptToDefault()
+            p.etProfileSystemPrompt.setText(prefs.systemPrompt)
+            showToast("Reset default Yue prompt")
+        }
+
+        p.btnSaveProfileAll.setOnClickListener {
+            prefs.firstName = p.etFirstName.text.toString()
+            prefs.lastName = p.etLastName.text.toString()
+            prefs.voice = p.spProfileVoice.selectedItem.toString()
+            prefs.agentMode = JarvisAgentMode.entries[p.spProfileAgentMode.selectedItemPosition]
+            prefs.apiKey = p.etProfileApiKey.text.toString()
+            prefs.model = p.spProfileModel.selectedItem.toString()
+            prefs.systemPrompt = p.etProfileSystemPrompt.text.toString().ifBlank { Prefs.DEFAULT_SYSTEM_PROMPT }
+            prefs.alwaysRememberedMemory = p.etAlwaysRemembered.text.toString()
+
+            if (prefs.firstName.isNotBlank()) {
+                val full = listOf(prefs.firstName, prefs.lastName).filter { it.isNotBlank() }.joinToString(" ")
+                memoryRepository.addOrUpdate("identity", "User's name is $full", "profile")
+            }
+            memoryRepository.syncWithCloudAndFolder {
+                runOnUiThread { refreshProfileScreen() }
+            }
+            refreshProfileScreen()
+            refreshSettingsScreen()
+            showToast("Profile & Gemini config saved")
+        }
+
+        p.btnAddMemory.setOnClickListener {
+            val txt = p.etNewMemory.text.toString().trim()
+            if (txt.isEmpty()) return@setOnClickListener
+            memoryRepository.addOrUpdate("fact", txt, "manual")
+            p.etNewMemory.setText("")
+            refreshProfileScreen()
+            showToast("Memory saved")
+        }
+
+        p.btnAddReminder.setOnClickListener {
+            val txt = p.etNewReminder.text.toString().trim()
+            if (txt.isEmpty()) return@setOnClickListener
+            profileDataManager.addReminder(txt)
+            p.etNewReminder.setText("")
+            refreshProfileScreen()
+            showToast("Reminder added")
+        }
+
+        p.btnAddRoutine.setOnClickListener {
+            showAddRoutineDialog { refreshProfileScreen() }
+        }
+
+        p.btnProfileGoogleSignIn.setOnClickListener { launchAccountSignInOptions() }
+        p.btnProfileSignOut.setOnClickListener {
+            FirebaseBackend.signOut(this, prefs)
+            refreshProfileScreen()
+            showToast("Signed out")
+        }
+        p.btnProfileSelectFolder.setOnClickListener { folderPickerLauncher.launch(null) }
+        p.btnProfileSelfTest.setOnClickListener { runSelfTestAndShowDialog() }
+        p.btnProfileClearAccount.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Reset Profile & Local Memories")
+                .setMessage("Clear local profile fields and saved memories?")
+                .setPositiveButton("Reset") { _, _ ->
+                    uiScope.launch {
+                        val user = FirebaseBackend.currentUser(this@MainActivity, prefs)
+                        if (user != null) FirebaseBackend.deleteCurrentAccount(this@MainActivity, prefs)
+                        prefs.firstName = ""
+                        prefs.lastName = ""
+                        prefs.alwaysRememberedMemory = ""
+                        memoryRepository.clearAll()
+                        refreshProfileScreen()
+                        showToast("Profile & memories cleared")
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    private fun refreshProfileScreen() {
+        isSyncingProfileControls = true
+        val p = binding.incProfile
+        val fullName = listOf(prefs.firstName, prefs.lastName).filter { it.isNotBlank() }.joinToString(" ")
+        p.tvProfileFullNameDisplay.text = fullName.ifBlank { "Yue Companion User" }
+        p.etFirstName.setText(prefs.firstName)
+        p.etLastName.setText(prefs.lastName)
+        p.etProfileApiKey.setText(prefs.apiKey)
+        p.etProfileSystemPrompt.setText(prefs.systemPrompt)
+        p.etAlwaysRemembered.setText(prefs.alwaysRememberedMemory)
+
+        p.spProfileVoice.setSelection(Prefs.SUPPORTED_VOICES.indexOf(prefs.voice).coerceAtLeast(0))
+        p.spProfileModel.setSelection(Prefs.SUPPORTED_MODELS.indexOf(prefs.model).coerceAtLeast(0))
+        p.spProfileAgentMode.setSelection(JarvisAgentMode.entries.indexOf(prefs.agentMode).coerceAtLeast(0))
+
+        val photoFile = File(prefs.profilePhotoPath)
+        if (prefs.profilePhotoPath.isNotBlank() && photoFile.exists()) {
+            val bmp = BitmapFactory.decodeFile(photoFile.absolutePath)
+            if (bmp != null) {
+                p.ivProfilePhoto.setPadding(0, 0, 0, 0)
+                p.ivProfilePhoto.imageTintList = null
+                p.ivProfilePhoto.setImageBitmap(bmp)
+                binding.incHome.btnHomeProfile.setPadding(0, 0, 0, 0)
+                binding.incHome.btnHomeProfile.imageTintList = null
+                binding.incHome.btnHomeProfile.setImageBitmap(bmp)
+            }
+        }
+
+        val memories = memoryRepository.getAll()
+        p.tvMemoryHeaderTitle.text = "Memory Editor & Saved (${memories.size})"
+        p.boxMemoryList.removeAllViews()
+        for (m in memories) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_yue_input)
+                setPadding(20, 14, 16, 14)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.bottomMargin = 10
+                layoutParams = lp
+            }
+            val tv = TextView(this).apply {
+                text = "[${m.category}] ${m.content}"
+                textSize = 12f
+                setTextColor(prefs.themePreset.textPrimaryColor)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val del = TextView(this).apply {
+                text = "✕"
+                textSize = 14f
+                setPadding(16, 0, 4, 0)
+                setTextColor(prefs.themePreset.textMutedColor)
+                setOnClickListener {
+                    memoryRepository.forgetMatching(m.content)
+                    refreshProfileScreen()
+                }
+            }
+            row.addView(tv)
+            row.addView(del)
+            p.boxMemoryList.addView(row)
+        }
+
+        val reminders = profileDataManager.getReminders()
+        p.boxRemindersList.removeAllViews()
+        for (r in reminders) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(4, 8, 4, 8)
+            }
+            val tv = TextView(this).apply {
+                text = "${if (r.completed) "✓ " else "• "}${r.text}"
+                textSize = 12.5f
+                setTextColor(prefs.themePreset.textPrimaryColor)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    profileDataManager.completeMatchingReminder(r.text)
+                    refreshProfileScreen()
+                }
+            }
+            val del = TextView(this).apply {
+                text = "✕"
+                textSize = 14f
+                setPadding(16, 0, 4, 0)
+                setTextColor(prefs.themePreset.textMutedColor)
+                setOnClickListener {
+                    profileDataManager.removeReminderById(r.id)
+                    refreshProfileScreen()
+                }
+            }
+            row.addView(tv)
+            row.addView(del)
+            p.boxRemindersList.addView(row)
+        }
+
+        val routines = profileDataManager.getRoutines()
+        p.boxRoutinesList.removeAllViews()
+        for (rt in routines) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_yue_input)
+                setPadding(20, 14, 16, 14)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.bottomMargin = 8
+                layoutParams = lp
+            }
+            val info = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            info.addView(TextView(this).apply {
+                text = rt.title
+                textSize = 13f
+                setTextColor(prefs.themePreset.textPrimaryColor)
+            })
+            info.addView(TextView(this).apply {
+                text = rt.steps
+                textSize = 11f
+                setTextColor(prefs.themePreset.textSecondaryColor)
+            })
+            val runBtn = TextView(this).apply {
+                text = "Run"
+                textSize = 12f
+                setPadding(14, 4, 14, 4)
+                setTextColor(prefs.themePreset.orbCoreLight)
+                setOnClickListener {
+                    voiceSessionManager.sendTextTurn("Run my '${rt.title}' routine (${rt.steps}).")
+                    navigateTo(ScreenId.CHAT)
+                }
+            }
+            val delBtn = TextView(this).apply {
+                text = "✕"
+                textSize = 14f
+                setPadding(10, 0, 4, 0)
+                setTextColor(prefs.themePreset.textMutedColor)
+                setOnClickListener {
+                    profileDataManager.removeRoutineById(rt.id)
+                    refreshProfileScreen()
+                }
+            }
+            card.addView(info)
+            card.addView(runBtn)
+            card.addView(delBtn)
+            p.boxRoutinesList.addView(card)
+        }
+
+        val user = FirebaseBackend.currentUser(this, prefs)
+        if (user != null) {
+            p.tvProfileAccountEmail.text = "Signed in: ${user.email ?: user.displayName ?: user.uid}"
+            p.tvProfileSyncHint.text = "Cloud Sync: ${prefs.lastCloudSyncStatus}"
+            p.btnProfileGoogleSignIn.visibility = View.GONE
+            p.btnProfileSignOut.visibility = View.VISIBLE
+        } else {
+            p.tvProfileAccountEmail.text = "Local device storage active"
+            p.tvProfileSyncHint.text = "Tap photo to update · Synced locally"
+            p.btnProfileGoogleSignIn.visibility = View.VISIBLE
+            p.btnProfileSignOut.visibility = View.GONE
+        }
+        p.tvProfileFolderStatus.text = if (memoryRepository.isLocalFolderConfigured()) {
+            "Memory Folder: ${prefs.localMemoryFolderLabel}"
+        } else {
+            "Memory Folder: Not selected (optional)"
+        }
+        isSyncingProfileControls = false
+    }
+
+    // ── Settings Screen ──
+
+    private fun setupSettingsScreen() {
+        val s = binding.incSettings
+        s.btnSettingsBack.setOnClickListener { navigateTo(ScreenId.HOME) }
+        s.rowSetVoiceSettings.setOnClickListener { navigateTo(ScreenId.PROFILE) }
+
+        val swListener = CompoundButton.OnCheckedChangeListener { button, checked ->
+            if (isSyncingSettingsSwitches) return@OnCheckedChangeListener
+            when (button.id) {
+                R.id.swSetHeyYue -> handleHeyYueToggle(checked)
+                R.id.swSetBackgroundAssistant -> {
+                    prefs.bubbleOnHeyYue = checked
+                    prefs.callAssistantEnabled = checked
+                }
+                R.id.swSetV1VoiceMode -> prefs.v1MinimalVoiceMode = checked
+                R.id.swSetSensitiveConfirm -> prefs.requireSensitiveConfirmation = checked
+                R.id.swSetScreenReading -> handleScreenReadingToggle(checked)
+                R.id.swSetScreenControl -> handleScreenControlToggle(checked)
+                R.id.swSetNotifAccess -> handleNotificationAccessToggle()
+                R.id.swSetCallAssistant -> prefs.callAssistantEnabled = checked
+                R.id.swSetReducedMotion -> {
+                    prefs.reducedMotion = checked
+                    binding.incHome.jarvisOrbView.setReducedMotion(checked)
+                }
+                R.id.swSetEnableVrm -> {
+                    prefs.vrmEnabled = checked
+                    if (!checked && prefs.homeVrmMode) {
+                        prefs.homeVrmMode = false
+                    }
+                    vrmAvatarController.syncEnabledState(shouldShowInActiveContainer = false)
+                    updateHomeAvatarViewMode()
+                    refreshSettingsScreen()
+                }
+            }
+        }
+
+        s.swSetHeyYue.setOnCheckedChangeListener(swListener)
+        s.swSetBackgroundAssistant.setOnCheckedChangeListener(swListener)
+        s.swSetV1VoiceMode.setOnCheckedChangeListener(swListener)
+        s.swSetSensitiveConfirm.setOnCheckedChangeListener(swListener)
+        s.swSetScreenReading.setOnCheckedChangeListener(swListener)
+        s.swSetScreenControl.setOnCheckedChangeListener(swListener)
+        s.swSetNotifAccess.setOnCheckedChangeListener(swListener)
+        s.swSetCallAssistant.setOnCheckedChangeListener(swListener)
+        s.swSetReducedMotion.setOnCheckedChangeListener(swListener)
+        s.swSetEnableVrm.setOnCheckedChangeListener(swListener)
+
+        s.btnSetGrantMic.setOnClickListener {
+            if (hasMicPermission()) showToast("Microphone permission already granted")
+            else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+        s.btnSetConnectApps.setOnClickListener { showConnectAppsDialog() }
+
+        s.btnThemeMidnight.setOnClickListener { applyThemePreset(YueThemePreset.MIDNIGHT) }
+        s.btnThemeObsidian.setOnClickListener { applyThemePreset(YueThemePreset.OBSIDIAN) }
+        s.btnThemeDusk.setOnClickListener { applyThemePreset(YueThemePreset.DUSK) }
+
+        s.btnOrbLow.setOnClickListener { applyOrbProfile("low") }
+        s.btnOrbBalanced.setOnClickListener { applyOrbProfile("balanced") }
+        s.btnOrbHigh.setOnClickListener { applyOrbProfile("high") }
+
+        s.btnSetTestBackend.setOnClickListener {
+            prefs.backendServerUrl = s.etSetBackendUrl.text.toString()
+            uiScope.launch {
+                val res = ExternalBackendClient.checkHealth(prefs)
+                latestBackendStatusText = res.label
+                refreshSettingsScreen()
+                showToast(res.label)
+            }
+        }
+        s.btnSetOpenMonitor.setOnClickListener { navigateTo(ScreenId.MONITOR) }
+        s.btnSetOpenLiveVrm.setOnClickListener { navigateTo(ScreenId.LIVE_MODEL) }
+        s.btnSetOpenStudio.setOnClickListener { navigateTo(ScreenId.STUDIO) }
+    }
+
+    private fun refreshSettingsScreen() {
+        isSyncingSettingsSwitches = true
+        val s = binding.incSettings
+        s.setVoiceSummary.text = "${prefs.voice} · ${prefs.agentMode.title}"
+        s.swSetHeyYue.isChecked = prefs.heyYueEnabled && hasMicPermission()
+        s.swSetBackgroundAssistant.isChecked = prefs.bubbleOnHeyYue
+        s.swSetV1VoiceMode.isChecked = prefs.v1MinimalVoiceMode
+        s.swSetSensitiveConfirm.isChecked = prefs.requireSensitiveConfirmation
+        s.swSetScreenReading.isChecked = prefs.screenReadingEnabled && ScreenCaptureManager.hasConsent
+        s.swSetScreenControl.isChecked = YueAccessibilityService.isEnabled(this)
+        s.swSetNotifAccess.isChecked = YueNotificationListener.isEnabled(this)
+        s.swSetCallAssistant.isChecked = prefs.callAssistantEnabled
+        s.swSetReducedMotion.isChecked = prefs.reducedMotion
+        s.swSetEnableVrm.isChecked = prefs.vrmEnabled
+
+        s.etSetBackendUrl.setText(prefs.backendServerUrl)
+        val keyStatus = if (prefs.apiKey.isBlank()) "API Key Missing" else "Gemini Ready"
+        s.setAiSummary.text = "${prefs.model.removePrefix("models/")} · $keyStatus"
+        s.setWsDiag.text = "WebSocket: ${voiceSessionManager.getLastWsStatus()} · $latestBackendStatusText"
+        s.setVrmAvail.text = vrmAvatarController.lastTelemetrySummary
+
+        updateThemeButtonsHighlight()
+        updateOrbProfileHighlight()
+        isSyncingSettingsSwitches = false
+    }
+
+    // ── Live Model (3D VRM) Screen ──
+
+    private fun setupLiveModelScreen() {
+        val l = binding.incLiveModel
+        l.btnLiveBack.setOnClickListener { navigateTo(ScreenId.HOME) }
+        l.btnLiveLoadVrm.setOnClickListener { vrmPickerLauncher.launch(arrayOf("*/*")) }
+        l.btnLiveCamToggle.setOnClickListener {
+            currentCameraMode = when (currentCameraMode) {
+                "upper" -> "full"
+                "full" -> "face"
+                else -> "upper"
+            }
+            val label = when (currentCameraMode) {
+                "full" -> "Full Body · VRM"
+                "face" -> "Face Close-up · VRM"
+                else -> "Upper Body · VRM"
+            }
+            l.liveCameraBadge.text = label
+            vrmAvatarController.setCameraMode(currentCameraMode)
+        }
+        l.btnLiveMic.setOnClickListener { handleMicButtonTap() }
+        l.btnLiveModelSessionToggle.setOnClickListener { handleLiveSessionToggleClick() }
+        l.btnLiveEnd.setOnClickListener {
+            voiceSessionManager.endLiveSession()
+            navigateTo(ScreenId.HOME)
+        }
+        l.btnLiveRestartAvatar.setOnClickListener {
+            vrmAvatarController.restartAvatar()
+            showToast("Restarting 3D Avatar...")
+        }
+
+        val emoButtons = mapOf(
+            l.btnEmoCalm to YueEmotion.CALM,
+            l.btnEmoHappy to YueEmotion.HAPPY,
+            l.btnEmoCurious to YueEmotion.CURIOUS,
+            l.btnEmoSurprised to YueEmotion.SURPRISED,
+            l.btnEmoThinking to YueEmotion.THINKING,
+            l.btnEmoConfident to YueEmotion.CONFIDENT,
+            l.btnEmoExcited to YueEmotion.EXCITED,
+            l.btnEmoSad to YueEmotion.SAD
+        )
+        for ((btn, emo) in emoButtons) {
+            btn.setOnClickListener {
+                currentEmotion = emo
+                vrmAvatarController.setEmotion(emo)
+                l.liveAnimStateBadge.text = "${emo.label} · $currentAnimLabel"
+                showToast("Expression: ${emo.label}")
+            }
+        }
+    }
+
+    // ── 3D Model Studio Screen ──
+
+    private fun setupStudioScreen() {
+        val st = binding.incStudio
+        st.btnStudioBack.setOnClickListener { navigateTo(ScreenId.HOME) }
+        st.btnStudioImportVrm.setOnClickListener { vrmPickerLauncher.launch(arrayOf("*/*")) }
+        st.btnStudioResetVrm.setOnClickListener {
+            vrmAvatarController.switchToDefaultModel()
+            refreshStudioScreen()
+            showToast("Switched to Default Yue VRM")
+        }
+
+        st.btnQualAuto.setOnClickListener { setStudioVrmQuality(VrmQuality.AUTOMATIC) }
+        st.btnQualLow.setOnClickListener { setStudioVrmQuality(VrmQuality.LOW) }
+        st.btnQualBalanced.setOnClickListener { setStudioVrmQuality(VrmQuality.MEDIUM) }
+        st.btnQualHigh.setOnClickListener { setStudioVrmQuality(VrmQuality.HIGH) }
+
+        st.btnClipIdle.setOnClickListener { triggerStudioClip("idle_breathing", "Idle Breathing", false) }
+        st.btnClipListen.setOnClickListener { triggerStudioClip("listening_attentive", "Listening Attentive", true) }
+        st.btnClipThink.setOnClickListener { triggerStudioClip("thinking_ponder", "Thinking Ponder", true) }
+        st.btnClipSpeak.setOnClickListener { triggerStudioClip("speaking_expressive", "Speaking Expressive", true) }
+        st.btnClipNod.setOnClickListener { triggerStudioClip("head_nod", "Head Nod", false) }
+        st.btnClipWave.setOnClickListener { triggerStudioClip("friendly_wave", "Friendly Wave", false) }
+        st.btnClipConfident.setOnClickListener { triggerStudioClip("confident_pose", "Confident Pose", true) }
+        st.btnClipDance.setOnClickListener { triggerStudioClip("lonely_dance", "Lonely Dance Clip", true) }
+    }
+
+    private fun setStudioVrmQuality(q: VrmQuality) {
+        prefs.vrmQuality = q
+        vrmAvatarController.applyQuality(q)
+        refreshStudioScreen()
+        showToast("Avatar quality: ${q.displayLabel}")
+    }
+
+    private fun triggerStudioClip(clipId: String, label: String, lockManual: Boolean) {
+        currentAnimLabel = label
+        binding.incStudio.tvActiveAnimLabel.text = label
+        vrmAvatarController.playMotionClip(clipId, lockManual)
+    }
+
+    private fun refreshStudioScreen() {
+        val st = binding.incStudio
+        val q = prefs.vrmQuality
+        val buttons = mapOf(
+            VrmQuality.AUTOMATIC to st.btnQualAuto,
+            VrmQuality.LOW to st.btnQualLow,
+            VrmQuality.MEDIUM to st.btnQualBalanced,
+            VrmQuality.HIGH to st.btnQualHigh
+        )
+        for ((quality, btn) in buttons) {
+            val active = quality == q
+            btn.setBackgroundResource(if (active) R.drawable.bg_quality_card_selected else R.drawable.bg_quality_card)
+            btn.setTextColor(if (active) prefs.themePreset.textPrimaryColor else prefs.themePreset.textSecondaryColor)
+        }
+        refreshVrmUiMetadata()
+    }
+
+    private fun refreshVrmUiMetadata() {
+        val t = vrmAvatarController.latestTelemetry
+        binding.incStudio.studioModelMeta.text =
+            "${t.avatarName} · ${t.activeProfile} · ${t.liveFps} FPS"
+        binding.incLiveModel.liveAnimStateBadge.text = "${currentEmotion.label} · ${t.activeClip}"
+    }
+
+    private fun updateVrmCrashUi(crashed: Boolean, msg: String?) {
+        val reason = msg ?: "WebGL renderer paused"
+        binding.incHome.homeVrmCrashCard.visibility = if (crashed && prefs.homeVrmMode) View.VISIBLE else View.GONE
+        binding.incHome.tvHomeVrmCrashMsg.text = "3D Avatar paused ($reason).\nGemini Live voice & chat stay active."
+        binding.incLiveModel.liveVrmCrashCard.visibility = if (crashed) View.VISIBLE else View.GONE
+        binding.incLiveModel.tvLiveVrmCrashMsg.text = "3D Avatar paused ($reason).\nGemini Live voice & audio stay active."
+        if (crashed) {
+            showToast("Avatar paused — voice still operational")
+        }
+    }
+
+    // ── System & Orb Monitor Screen ──
+
+    private fun setupMonitorScreen() {
+        val m = binding.incMonitor
+        m.btnMonitorBack.setOnClickListener { navigateTo(ScreenId.HOME) }
+        m.btnMonitorRefresh.setOnClickListener {
+            refreshMonitorScreen()
+            showToast("Telemetry refreshed")
+        }
+        m.btnMonitorRestartVrm.setOnClickListener {
+            vrmAvatarController.restartAvatar()
+            refreshMonitorScreen()
+            showToast("Restarted VRM engine")
+        }
+        m.btnMonitorClearLogs.setOnClickListener {
+            prefs.clearCrashReports()
+            prefs.clearActionLogs()
+            refreshMonitorScreen()
+            showToast("Logs cleared")
+        }
+    }
+
+    private fun refreshMonitorScreen() {
+        val m = binding.incMonitor
+        val fps = if (prefs.homeVrmMode && vrmAvatarController.isReady()) {
+            vrmAvatarController.latestTelemetry.liveFps
+        } else {
+            binding.incHome.jarvisOrbView.currentFps
+        }
+        val cap = DeviceCapability.inspect(
+            this,
+            vrmAvatarController.maxWebGlTextureSize,
+            vrmAvatarController.gpuRendererName
+        )
+        m.tvMonFps.text = fps.toString()
+        m.tvMonRam.text = "${cap.availableRamMb} MB"
+        m.tvMonitorDiagnostics.text = buildDiagnosticsReport()
+    }
+
+    // ── Gallery & About Screens ──
+
+    private fun setupGalleryScreen() {
+        binding.incGallery.btnGalleryBack.setOnClickListener { navigateTo(ScreenId.HOME) }
+        binding.incGallery.btnGalleryImport.setOnClickListener { galleryImportLauncher.launch(arrayOf("*/*")) }
+    }
+
+    private fun importGalleryMedia(uri: Uri) {
+        val docName = DocumentFile.fromSingleUri(this, uri)?.name ?: "Imported_Asset"
+        if (docName.endsWith(".vrm", ignoreCase = true) || docName.endsWith(".glb", ignoreCase = true)) {
+            importCustomVrm(uri)
+        }
+        val arr = try { JSONArray(prefs.galleryJson) } catch (_: Exception) { JSONArray() }
+        arr.put(
+            JSONObject()
+                .put("id", "g-${System.currentTimeMillis()}")
+                .put("title", docName)
+                .put("subtitle", "Imported ${nowTime()}")
+                .put("uri", uri.toString())
+        )
+        prefs.galleryJson = arr.toString()
+        renderGalleryScreen()
+        showToast("Added $docName to Gallery")
+    }
+
+    private fun renderGalleryScreen() {
+        val box = binding.incGallery.galleryList
+        box.removeAllViews()
+
+        val items = mutableListOf<GalleryMediaItem>()
+        items.add(
+            GalleryMediaItem(
+                id = "default-vrm",
+                title = "Yue Default 3D VRM",
+                type = "VRM 1.0",
+                uriOrMeta = "sample_avatar.vrm",
+                subtitle = "Bundled · 18 blendshapes · Modular Motion Engine"
+            )
+        )
+        if (prefs.useCustomVrm && prefs.customVrmName.isNotBlank()) {
+            items.add(
+                GalleryMediaItem(
+                    id = "custom-vrm",
+                    title = prefs.customVrmName,
+                    type = "Custom VRM",
+                    uriOrMeta = "custom_avatar.vrm",
+                    subtitle = "Active custom avatar"
+                )
+            )
+        }
+        try {
+            val arr = JSONArray(prefs.galleryJson)
+            for (i in arr.length() - 1 downTo 0) {
+                val obj = arr.optJSONObject(i) ?: continue
+                items.add(
+                    GalleryMediaItem(
+                        id = obj.optString("id"),
+                        title = obj.optString("title"),
+                        type = "Imported",
+                        uriOrMeta = obj.optString("uri"),
+                        subtitle = obj.optString("subtitle")
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+
+        for (item in items) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_yue_surface_card)
+                setPadding(24, 20, 20, 20)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.bottomMargin = 12
+                layoutParams = lp
+            }
+            val info = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            info.addView(TextView(this).apply {
+                text = item.title
+                textSize = 14f
+                setTextColor(prefs.themePreset.textPrimaryColor)
+            })
+            info.addView(TextView(this).apply {
+                text = "${item.type} · ${item.subtitle}"
+                textSize = 11.5f
+                setTextColor(prefs.themePreset.textSecondaryColor)
+            })
+            val openBtn = Button(this).apply {
+                text = "Open"
+                textSize = 11.5f
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                setBackgroundResource(R.drawable.bg_yue_btn_violet)
+                setPadding(24, 6, 24, 6)
+                setOnClickListener { navigateTo(ScreenId.LIVE_MODEL) }
+            }
+            card.addView(info)
+            card.addView(openBtn)
+            box.addView(card)
+        }
+    }
+
+    private fun setupAboutScreen() {
+        binding.incAbout.btnAboutBack.setOnClickListener { navigateTo(ScreenId.HOME) }
+    }
+
+    private fun refreshAllScreens() {
+        refreshProfileScreen()
+        refreshSettingsScreen()
+        refreshStudioScreen()
+        renderChatLists()
+    }
+
+    // ── Theme & Orb Profile ──
+
+    private fun applyThemePreset(preset: YueThemePreset) {
+        prefs.themePreset = preset
+        binding.yueRoot.setBackgroundColor(preset.bgTopColor)
+        binding.incHome.homeRoot.setBackgroundColor(preset.bgTopColor)
+        binding.incChat.chatRoot.setBackgroundColor(preset.bgTopColor)
+        binding.incHome.jarvisOrbView.setThemePreset(preset)
+        binding.incHome.yueWaveformView.setThemePreset(preset)
+        binding.incLiveModel.liveWaveformView.setThemePreset(preset)
+        binding.incHome.tvHomeBrandTitle.setTextColor(preset.textPrimaryColor)
+        binding.incHome.homeStatusText.setTextColor(preset.textSecondaryColor)
+        binding.incHome.homeSpeechText.setTextColor(preset.textPrimaryColor)
+        updateThemeButtonsHighlight()
+        updateDrawerHighlight(activeScreen)
+        renderChatLists()
+    }
+
+    private fun updateThemeButtonsHighlight() {
+        val s = binding.incSettings
+        val p = prefs.themePreset
+        val map = mapOf(
+            YueThemePreset.MIDNIGHT to s.btnThemeMidnight,
+            YueThemePreset.OBSIDIAN to s.btnThemeObsidian,
+            YueThemePreset.DUSK to s.btnThemeDusk
+        )
+        for ((preset, btn) in map) {
+            val active = preset == p
+            btn.setBackgroundResource(if (active) R.drawable.bg_quality_card_selected else R.drawable.bg_quality_card)
+            btn.setTextColor(if (active) p.textPrimaryColor else p.textSecondaryColor)
+        }
+    }
+
+    private fun applyOrbProfile(profile: String) {
+        val norm = profile.lowercase(Locale.US)
+        prefs.orbProfile = norm
+        binding.incHome.jarvisOrbView.setOrbProfile(norm)
+        binding.incSettings.tvOrbPerfNote.text = when (norm) {
+            "low" -> "Low · 30fps battery saver"
+            "high" -> "High · 60fps volumetric"
+            else -> "Balanced · 45fps cap"
+        }
+        updateOrbProfileHighlight()
+    }
+
+    private fun updateOrbProfileHighlight() {
+        val s = binding.incSettings
+        val cur = prefs.orbProfile
+        val map = mapOf(
+            "low" to s.btnOrbLow,
+            "balanced" to s.btnOrbBalanced,
+            "high" to s.btnOrbHigh
+        )
+        for ((key, btn) in map) {
+            val active = key == cur
+            btn.setBackgroundResource(if (active) R.drawable.bg_quality_card_selected else R.drawable.bg_quality_card)
+            btn.setTextColor(if (active) prefs.themePreset.textPrimaryColor else prefs.themePreset.textSecondaryColor)
+        }
+    }
+
+    // ── VoiceSessionManager.Callback (10-State Machine + Lip Sync + Emotion Sync) ──
+
+    override fun onStateChanged(state: VoiceSessionState, statusMessage: String?) {
+        runOnUiThread {
+            updateVoiceUiState(state, statusMessage)
+            vrmAvatarController.setSessionState(state)
+            if (activeScreen == ScreenId.SETTINGS) refreshSettingsScreen()
+        }
+    }
+
+    override fun onLipSyncFrame(frame: LipSyncFrame) {
+        pendingLipSync = frame
+        if (!frame.isSpeaking) {
+            pendingMicLevel = 0f
+        }
+        if (isActivityPaused.get()) return
+        dispatchAudioLevelsCoalesced()
+    }
+
+    override fun onMicInputLevel(level: Float) {
+        pendingMicLevel = level
+        if (isActivityPaused.get()) return
+        dispatchAudioLevelsCoalesced()
+    }
+
+    private fun dispatchAudioLevelsCoalesced() {
+        if (levelDispatchPending.compareAndSet(false, true)) {
+            mainHandler.post {
+                levelDispatchPending.set(false)
+                if (isActivityPaused.get()) return@post
+                val st = voiceSessionManager.currentState
+                val lip = pendingLipSync
+                val visualLevel = when (st) {
+                    VoiceSessionState.YUE_SPEAKING -> lip.rms
+                    VoiceSessionState.LISTENING, VoiceSessionState.USER_SPEAKING -> pendingMicLevel
+                    else -> 0f
+                }
+                val activeWave = st == VoiceSessionState.LISTENING ||
+                    st == VoiceSessionState.USER_SPEAKING ||
+                    st == VoiceSessionState.YUE_SPEAKING
+
+                binding.incHome.jarvisOrbView.setVoiceLevel(visualLevel)
+                binding.incHome.yueWaveformView.setVoiceState(visualLevel, activeWave)
+                binding.incLiveModel.liveWaveformView.setVoiceState(visualLevel, activeWave)
+                vrmAvatarController.setLipSyncFrame(lip)
+            }
+        }
+    }
+
+    override fun onEmotionChanged(emotion: YueEmotion) {
+        runOnUiThread {
+            currentEmotion = emotion
+            vrmAvatarController.setEmotion(emotion)
+            binding.incHome.indAnimState.text = "Anim: ${emotion.label}"
+            binding.incLiveModel.liveAnimStateBadge.text = "${emotion.label} · $currentAnimLabel"
+        }
+    }
+
+    override fun onInputTranscript(text: String) {
+        runOnUiThread {
+            currentUserTurn.append(text)
+            renderChatLists()
+        }
+    }
+
+    override fun onOutputTranscript(text: String) {
+        runOnUiThread {
+            if (currentUserTurn.isNotEmpty()) {
+                val u = currentUserTurn.toString().trim()
+                appendChatMessage(ChatMessage.Sender.USER, u)
+                val saved = memoryRepository.ingestUserUtterance(u, "voice")
+                if (saved.isNotEmpty()) {
+                    appendChatMessage(ChatMessage.Sender.SYSTEM, "Memory saved: ${saved.joinToString { it.content }}")
+                }
+                currentUserTurn.clear()
+            }
+            currentYueTurn.append(text)
+            binding.incHome.homeSpeechText.text = currentYueTurn.toString().trim()
+            renderChatLists()
+        }
+    }
+
+    override fun onTurnComplete() {
+        runOnUiThread {
+            binding.incChat.chatToolBanner.visibility = View.GONE
+            val u = currentUserTurn.toString().trim()
+            val y = currentYueTurn.toString().trim()
+            if (u.isNotEmpty()) {
+                appendChatMessage(ChatMessage.Sender.USER, u)
+                val saved = memoryRepository.ingestUserUtterance(u, "voice")
+                if (saved.isNotEmpty()) {
+                    appendChatMessage(ChatMessage.Sender.SYSTEM, "Memory saved: ${saved.joinToString { it.content }}")
+                }
+                currentUserTurn.clear()
+            }
+            if (y.isNotEmpty()) {
+                appendChatMessage(ChatMessage.Sender.YUE, y, toolBadge = "Gemini Live Voice")
+                currentYueTurn.clear()
+            }
+            if (u.isNotEmpty() || y.isNotEmpty()) {
+                memoryRepository.logConversationTurn(u, y)
+            }
+            renderChatLists()
+        }
+    }
+
+    override fun onInterrupted() {
+        runOnUiThread {
+            if (currentYueTurn.isNotEmpty()) {
+                appendChatMessage(ChatMessage.Sender.YUE, "${currentYueTurn.toString().trim()} [interrupted]")
+                currentYueTurn.clear()
+            }
+            renderChatLists()
+        }
+    }
+
+    override fun onSessionError(message: String) {
+        runOnUiThread {
+            appendChatMessage(ChatMessage.Sender.SYSTEM, "Gemini Live Error: $message", isError = true)
+            binding.incChat.chatToolBanner.visibility = View.VISIBLE
+            binding.incChat.chatToolBannerText.text = "Connection error: $message"
+            binding.incChat.btnChatRetry.visibility = View.VISIBLE
+            showToast("Live Voice Error: $message")
+        }
+    }
+
+    private fun updateVoiceUiState(state: VoiceSessionState, customMsg: String?) {
+        val h = binding.incHome
+        val l = binding.incLiveModel
+        val c = binding.incChat
+        val preset = prefs.themePreset
+
+        h.jarvisOrbView.setSessionState(state)
+
+        val statusLabel = when (state) {
+            VoiceSessionState.IDLE -> getString(R.string.status_idle)
+            VoiceSessionState.CONNECTING -> getString(R.string.status_connecting)
+            VoiceSessionState.CONNECTED -> customMsg ?: getString(R.string.status_connected)
+            VoiceSessionState.LISTENING -> getString(R.string.status_ready)
+            VoiceSessionState.USER_SPEAKING -> getString(R.string.status_user_speaking)
+            VoiceSessionState.PROCESSING -> customMsg ?: getString(R.string.status_processing)
+            VoiceSessionState.YUE_SPEAKING -> getString(R.string.status_speaking)
+            VoiceSessionState.RECONNECTING -> customMsg ?: getString(R.string.status_reconnecting)
+            VoiceSessionState.STOPPING -> getString(R.string.status_stopping)
+            VoiceSessionState.ERROR -> customMsg ?: "Connection error — tap Start Live Session"
+        }
+
+        h.homeStatusText.text = statusLabel
+        l.liveVoiceStatusText.text = statusLabel
+        c.chatStatusSub.text = "Live: $statusLabel"
+
+        val liveOn = voiceSessionManager.isLiveSessionOn()
+        val micStreaming = voiceSessionManager.isMicStreaming()
+        val activeWave = state == VoiceSessionState.LISTENING ||
+            state == VoiceSessionState.USER_SPEAKING ||
+            state == VoiceSessionState.YUE_SPEAKING
+
+        h.yueWaveformView.setVoiceState(pendingMicLevel, activeWave)
+        l.liveWaveformView.setVoiceState(pendingMicLevel, activeWave)
+        h.homeMicHalo.visibility = if (state == VoiceSessionState.LISTENING || state == VoiceSessionState.USER_SPEAKING) {
+            View.VISIBLE
+        } else {
+            View.INVISIBLE
+        }
+
+        // Prominent Start / End Live Session toggle buttons
+        val toggleRes = if (liveOn) R.drawable.bg_yue_btn_danger else R.drawable.bg_yue_btn_violet
+        val toggleText = if (liveOn) getString(R.string.btn_end_live_session) else getString(R.string.btn_start_live_session)
+        h.btnLiveSessionToggle.setBackgroundResource(toggleRes)
+        h.btnLiveSessionToggle.text = toggleText
+        l.btnLiveModelSessionToggle.setBackgroundResource(toggleRes)
+        l.btnLiveModelSessionToggle.text = toggleText
+        c.btnChatLiveToggle.setBackgroundResource(toggleRes)
+        c.btnChatLiveToggle.text = if (liveOn) "End Live" else "Start Live"
+
+        // Mic button indicates mute/unmute (never push-to-talk)
+        if (micStreaming) {
+            h.btnHomeMic.setImageResource(R.drawable.ic_mic)
+            h.btnHomeMic.setBackgroundResource(R.drawable.bg_yue_btn_violet)
+            l.btnLiveMic.setImageResource(R.drawable.ic_mic)
+        } else {
+            h.btnHomeMic.setImageResource(R.drawable.ic_mic_off)
+            h.btnHomeMic.setBackgroundResource(R.drawable.bg_yue_glass_circle)
+            l.btnLiveMic.setImageResource(R.drawable.ic_mic_off)
+        }
+
+        val dotColor = when (state) {
+            VoiceSessionState.IDLE, VoiceSessionState.STOPPING -> preset.textMutedColor
+            VoiceSessionState.CONNECTING, VoiceSessionState.RECONNECTING -> ContextCompat.getColor(this, R.color.accent_amber)
+            VoiceSessionState.ERROR -> ContextCompat.getColor(this, R.color.accent_red)
+            VoiceSessionState.USER_SPEAKING, VoiceSessionState.YUE_SPEAKING -> preset.orbCoreLight
+            else -> preset.accentColor
+        }
+        h.homeStatusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
+
+        // Update 6 Live Session Telemetry Indicators (Part 8)
+        h.liveIndicatorsStrip.visibility = if (liveOn || state == VoiceSessionState.ERROR) View.VISIBLE else View.GONE
+        h.indConnection.text = when {
+            state == VoiceSessionState.ERROR -> "WS: Error"
+            state == VoiceSessionState.RECONNECTING -> "WS: Reconnecting"
+            state == VoiceSessionState.CONNECTING -> "WS: Connecting"
+            voiceSessionManager.isWebSocketReady() -> "WS: Connected"
+            else -> "WS: Idle"
+        }
+        h.indListening.text = if (state == VoiceSessionState.LISTENING || state == VoiceSessionState.USER_SPEAKING) {
+            "Listening: ON"
+        } else {
+            "Listening: Standby"
+        }
+        h.indUserSpeaking.text = if (state == VoiceSessionState.USER_SPEAKING) "User: Speaking" else "User: Quiet"
+        h.indYueSpeaking.text = if (state == VoiceSessionState.YUE_SPEAKING) "Yue: Speaking" else "Yue: Idle"
+        h.indAnimState.text = "Anim: ${currentEmotion.label}"
+        h.indMicStatus.text = when {
+            !liveOn -> "Mic: Off"
+            voiceSessionManager.isMicMuted() -> "Mic: Muted"
+            micStreaming -> "Mic: Active"
+            else -> "Mic: Standby"
+        }
+    }
+
+    // ── Phone Agent Tools & Permissions ──
 
     private fun executeToolAndLog(name: String, args: JSONObject): String {
         return when (name) {
@@ -230,9 +1684,8 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                 if (fact.isNotBlank()) {
                     val saved = memoryRepository.addOrUpdate(cat, fact, "voice_tool")
                     runOnUiThread {
-                        appendLine("[Memory saved (${saved.category}): ${saved.content}]")
-                        profileRefreshHook?.invoke()
-                        settingsRefreshHook?.invoke()
+                        appendChatMessage(ChatMessage.Sender.SYSTEM, "Memory saved (${saved.category}): ${saved.content}")
+                        if (activeScreen == ScreenId.PROFILE) refreshProfileScreen()
                     }
                     "Memory saved: ${saved.content}"
                 } else {
@@ -243,9 +1696,8 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                 val query = args.optString("query", "").trim()
                 val removed = memoryRepository.forgetMatching(query)
                 runOnUiThread {
-                    if (removed > 0) appendLine("[Removed $removed memory entries]")
-                    profileRefreshHook?.invoke()
-                    settingsRefreshHook?.invoke()
+                    if (removed > 0) appendChatMessage(ChatMessage.Sender.SYSTEM, "Removed $removed memory entries")
+                    if (activeScreen == ScreenId.PROFILE) refreshProfileScreen()
                 }
                 "Removed $removed memory entries"
             }
@@ -253,9 +1705,8 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                 val res = phoneAgentExecutor.executeTool(name, args)
                 runOnUiThread {
                     prefs.lastAgentAction = res.badgeText
-                    appendLine("[Yue Action • ${res.badgeText}]")
-                    profileRefreshHook?.invoke()
-                    settingsRefreshHook?.invoke()
+                    appendChatMessage(ChatMessage.Sender.SYSTEM, "Yue Action · ${res.badgeText}")
+                    if (activeScreen == ScreenId.MONITOR) refreshMonitorScreen()
                 }
                 res.toolResponse
             }
@@ -292,154 +1743,6 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         return approved.get()
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun setupControls() {
-        binding.btnProfile.setOnClickListener { showProfileAndMemoryDialog() }
-        binding.yueTitlePill.setOnClickListener { toggleChatPanel() }
-        binding.btnToggleChat.setOnClickListener { toggleChatPanel() }
-        binding.btnCloseChat.setOnClickListener { toggleChatPanel(forceShow = false) }
-        binding.btnChatConnectApps.setOnClickListener { showConnectAppsDialog() }
-
-        binding.btnMenu.setOnClickListener { toggleDropdownMenu() }
-        binding.settingsDropdownScrim.setOnClickListener { hideDropdownMenu() }
-
-        binding.btnStopAutomation.setOnClickListener {
-            YueAccessibilityService.stopAutomation()
-            ScreenCaptureManager.clearConsent()
-            binding.automationBanner.visibility = View.GONE
-            Toast.makeText(this, "Screen automation stopped", Toast.LENGTH_SHORT).show()
-        }
-
-        binding.btnScreenVision.setOnClickListener { showQuickVisionAndMusicMenu() }
-
-        binding.btnSend.setOnClickListener { sendTypedMessage() }
-        binding.inputMessage.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEND) {
-                sendTypedMessage()
-                true
-            } else {
-                false
-            }
-        }
-
-        binding.btnMic.setOnClickListener {
-            if (prefs.pushToTalk) return@setOnClickListener
-            if (prefs.apiKey.isBlank()) {
-                showProfileAndMemoryDialog()
-                return@setOnClickListener
-            }
-            if (!hasMicPermission()) {
-                pendingMicAction = PendingMicAction.HANDS_FREE
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                return@setOnClickListener
-            }
-            voiceSessionManager.toggleHandsFreeMic()
-        }
-
-        binding.btnMic.setOnTouchListener { _, event ->
-            if (!prefs.pushToTalk) return@setOnTouchListener false
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    if (prefs.apiKey.isBlank()) {
-                        showProfileAndMemoryDialog()
-                    } else if (!hasMicPermission()) {
-                        pendingMicAction = PendingMicAction.PUSH_TO_TALK
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    } else {
-                        voiceSessionManager.startPushToTalk()
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    voiceSessionManager.stopPushToTalk()
-                    true
-                }
-                else -> false
-            }
-        }
-
-        // Top-right Rox Settings Dropdown controls
-        binding.rowDropColour.setOnClickListener { showColourPickerDialog() }
-        binding.btnOpenFullSettings.setOnClickListener {
-            hideDropdownMenu()
-            showFullSettingsDialog()
-        }
-
-        val dropSwitchListener = CompoundButton.OnCheckedChangeListener { buttonView, isChecked ->
-            if (isSyncingDropdownSwitches) return@OnCheckedChangeListener
-            when (buttonView.id) {
-                R.id.swDropScreenReading -> handleScreenReadingToggle(isChecked)
-                R.id.swDropScreenControl -> handleScreenControlToggle(isChecked)
-                R.id.swDropHeyYue -> handleHeyYueToggle(isChecked)
-                R.id.swDropBubbleHeyYue -> prefs.bubbleOnHeyYue = isChecked
-                R.id.swDropCallAssistant -> prefs.callAssistantEnabled = isChecked
-                R.id.swDropNotifAccess -> handleNotificationAccessToggle()
-            }
-        }
-        binding.swDropScreenReading.setOnCheckedChangeListener(dropSwitchListener)
-        binding.swDropScreenControl.setOnCheckedChangeListener(dropSwitchListener)
-        binding.swDropHeyYue.setOnCheckedChangeListener(dropSwitchListener)
-        binding.swDropBubbleHeyYue.setOnCheckedChangeListener(dropSwitchListener)
-        binding.swDropCallAssistant.setOnCheckedChangeListener(dropSwitchListener)
-        binding.swDropNotifAccess.setOnCheckedChangeListener(dropSwitchListener)
-    }
-
-    private fun toggleChatPanel(forceShow: Boolean? = null) {
-        val nextShow = forceShow ?: (binding.chatDrawerPanel.visibility != View.VISIBLE)
-        binding.chatDrawerPanel.visibility = if (nextShow) View.VISIBLE else View.GONE
-        binding.bottomVoiceDock.visibility = if (nextShow) View.GONE else View.VISIBLE
-        if (nextShow) renderTranscript()
-    }
-
-    private fun toggleDropdownMenu() {
-        if (binding.settingsDropdownScrim.visibility == View.VISIBLE) {
-            hideDropdownMenu()
-        } else {
-            syncDropdownSwitches()
-            binding.settingsDropdownScrim.visibility = View.VISIBLE
-        }
-    }
-
-    private fun hideDropdownMenu() {
-        binding.settingsDropdownScrim.visibility = View.GONE
-    }
-
-    private fun syncDropdownSwitches() {
-        isSyncingDropdownSwitches = true
-        binding.swDropScreenReading.isChecked = prefs.screenReadingEnabled && ScreenCaptureManager.hasConsent
-        binding.swDropScreenControl.isChecked = YueAccessibilityService.isEnabled(this)
-        binding.swDropHeyYue.isChecked = prefs.heyYueEnabled && hasMicPermission()
-        binding.swDropBubbleHeyYue.isChecked = prefs.bubbleOnHeyYue
-        binding.swDropCallAssistant.isChecked = prefs.callAssistantEnabled
-        binding.swDropNotifAccess.isChecked = YueNotificationListener.isEnabled(this)
-        binding.viewDropColourDot.backgroundTintList = ColorStateList.valueOf(prefs.themePreset.accentColor)
-        isSyncingDropdownSwitches = false
-    }
-
-    private fun applyThemePreset(preset: RoxThemePreset) {
-        prefs.themePreset = preset
-        binding.jarvisOrbView.setThemePreset(preset)
-        binding.roxWaveformView.setThemePreset(preset)
-        binding.viewDropColourDot.backgroundTintList = ColorStateList.valueOf(preset.accentColor)
-        binding.micOuterHalo.backgroundTintList = ColorStateList.valueOf(
-            Color.argb(46, Color.red(preset.accentColor), Color.green(preset.accentColor), Color.blue(preset.accentColor))
-        )
-    }
-
-    private fun showColourPickerDialog() {
-        val presets = RoxThemePreset.entries
-        val names = presets.map { it.label }.toTypedArray()
-        val idx = presets.indexOf(prefs.themePreset).coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle("Choose Yue Theme Colour")
-            .setSingleChoiceItems(names, idx) { d, which ->
-                applyThemePreset(presets[which])
-                d.dismiss()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
     private fun handleScreenReadingToggle(enable: Boolean) {
         if (enable) {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -447,11 +1750,10 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         } else {
             prefs.screenReadingEnabled = false
             ScreenCaptureManager.clearConsent()
-            if (!prefs.heyYueEnabled) {
+            if (!prefs.heyYueEnabled && !voiceSessionManager.isLiveSessionOn()) {
                 YueAgentForegroundService.stop(this)
             }
-            syncDropdownSwitches()
-            settingsRefreshHook?.invoke()
+            refreshSettingsScreen()
         }
     }
 
@@ -459,22 +1761,13 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         prefs.screenControlEnabled = enable
         val active = YueAccessibilityService.isEnabled(this)
         if (enable && !active) {
-            Toast.makeText(
-                this,
-                "Enable 'Yue Screen Agent' in Android Accessibility Settings",
-                Toast.LENGTH_LONG
-            ).show()
+            showToast("Enable 'Yue Screen Agent' in Accessibility Settings")
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         } else if (!enable && active) {
-            Toast.makeText(
-                this,
-                "To turn off Screen Control, toggle 'Yue Screen Agent' off in Android Settings",
-                Toast.LENGTH_LONG
-            ).show()
+            showToast("Disable 'Yue Screen Agent' in Accessibility Settings")
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        syncDropdownSwitches()
-        settingsRefreshHook?.invoke()
+        refreshSettingsScreen()
     }
 
     private fun handleHeyYueToggle(enable: Boolean) {
@@ -487,28 +1780,22 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             enableHeyYueAssistant()
         } else {
             prefs.heyYueEnabled = false
-            if (!prefs.screenReadingEnabled) {
+            if (!prefs.screenReadingEnabled && !voiceSessionManager.isLiveSessionOn()) {
                 YueAgentForegroundService.stop(this)
             }
-            syncDropdownSwitches()
-            settingsRefreshHook?.invoke()
+            refreshSettingsScreen()
         }
     }
 
     private fun enableHeyYueAssistant() {
         prefs.heyYueEnabled = true
         YueAgentForegroundService.startForAssistant(this)
-        Toast.makeText(this, "Hey Yue assistant readiness active", Toast.LENGTH_SHORT).show()
-        syncDropdownSwitches()
-        settingsRefreshHook?.invoke()
+        showToast("Hey Yue assistant readiness active")
+        refreshSettingsScreen()
     }
 
     private fun handleNotificationAccessToggle() {
-        Toast.makeText(
-            this,
-            "Toggle 'Yue Notification & Media Reader' in Android Notification Access",
-            Toast.LENGTH_LONG
-        ).show()
+        showToast("Enable 'Yue Notification & Media Reader' in Notification Access")
         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
 
@@ -517,6 +1804,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             "Analyze Screen Now (OCR & Visible UI)",
             "Check Music Playback Status",
             "Connect Apps, Gmail & Webhooks",
+            "Import Custom 3D .VRM Model",
             "Run Self Test Diagnostics"
         )
         AlertDialog.Builder(this)
@@ -534,8 +1822,8 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                                     "Summarize what is currently on my screen."
                                 )
                                 runOnUiThread {
-                                    appendLine("[Screen Vision]: ${res.toolResponse.take(600)}")
-                                    toggleChatPanel(forceShow = true)
+                                    appendChatMessage(ChatMessage.Sender.YUE, res.toolResponse.take(600), toolBadge = "Screen Vision")
+                                    navigateTo(ScreenId.CHAT)
                                 }
                             }.start()
                         }
@@ -546,457 +1834,16 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                                 "control_music",
                                 JSONObject().put("command", "status")
                             )
-                            runOnUiThread {
-                                Toast.makeText(this, res.toolResponse, Toast.LENGTH_LONG).show()
-                            }
+                            runOnUiThread { showToast(res.toolResponse) }
                         }.start()
                     }
                     2 -> showConnectAppsDialog()
-                    3 -> runSelfTestAndShowDialog()
+                    3 -> vrmPickerLauncher.launch(arrayOf("*/*"))
+                    4 -> runSelfTestAndShowDialog()
                 }
             }
             .setNegativeButton("Close", null)
             .show()
-    }
-
-    private fun sendTypedMessage() {
-        val text = binding.inputMessage.text.toString().trim()
-        if (text.isEmpty()) return
-        if (prefs.apiKey.isBlank()) {
-            showProfileAndMemoryDialog()
-            return
-        }
-        binding.inputMessage.setText("")
-        appendLine("You: $text")
-        val saved = memoryRepository.ingestUserUtterance(text, "text")
-        if (saved.isNotEmpty()) {
-            appendLine("[Memory saved: ${saved.joinToString { it.content }}]")
-        }
-        voiceSessionManager.sendTextTurn(text)
-    }
-
-    // ── VoiceSessionManager.Callback ──
-
-    override fun onStateChanged(state: VoiceSessionState, statusMessage: String?) {
-        runOnUiThread {
-            updateVoiceUiState(state, statusMessage)
-            settingsRefreshHook?.invoke()
-        }
-    }
-
-    override fun onVoiceLevel(level: Float, isSpeaking: Boolean) {
-        pendingVoiceLevel = level
-        pendingVoiceSpeaking = isSpeaking
-        if (isActivityPaused.get()) return
-        if (levelDispatchPending.compareAndSet(false, true)) {
-            mainHandler.post {
-                levelDispatchPending.set(false)
-                if (!isActivityPaused.get()) {
-                    binding.jarvisOrbView.setVoiceLevel(pendingVoiceLevel)
-                    binding.roxWaveformView.setVoiceState(
-                        pendingVoiceLevel,
-                        voiceSessionManager.currentState == VoiceSessionState.LISTENING ||
-                            voiceSessionManager.currentState == VoiceSessionState.SPEAKING
-                    )
-                    vrmAvatarController.setMouthLevel(pendingVoiceLevel, pendingVoiceSpeaking)
-                }
-            }
-        }
-    }
-
-    override fun onInputTranscript(text: String) {
-        runOnUiThread {
-            currentUserTurn.append(text)
-            renderTranscript()
-        }
-    }
-
-    override fun onOutputTranscript(text: String) {
-        runOnUiThread {
-            if (currentUserTurn.isNotEmpty()) {
-                val u = currentUserTurn.toString().trim()
-                appendLine("You: $u")
-                val saved = memoryRepository.ingestUserUtterance(u, "voice")
-                if (saved.isNotEmpty()) {
-                    appendLine("[Memory saved: ${saved.joinToString { it.content }}]")
-                    profileRefreshHook?.invoke()
-                }
-                currentUserTurn.clear()
-            }
-            currentYueTurn.append(text)
-            renderTranscript()
-        }
-    }
-
-    override fun onTurnComplete() {
-        runOnUiThread {
-            val u = currentUserTurn.toString().trim()
-            val y = currentYueTurn.toString().trim()
-            if (u.isNotEmpty()) {
-                appendLine("You: $u")
-                val saved = memoryRepository.ingestUserUtterance(u, "voice")
-                if (saved.isNotEmpty()) {
-                    appendLine("[Memory saved: ${saved.joinToString { it.content }}]")
-                }
-                currentUserTurn.clear()
-            }
-            if (y.isNotEmpty()) {
-                appendLine("Yue: $y")
-                currentYueTurn.clear()
-            }
-            if (u.isNotEmpty() || y.isNotEmpty()) {
-                memoryRepository.logConversationTurn(u, y)
-            }
-            renderTranscript()
-        }
-    }
-
-    override fun onInterrupted() {
-        runOnUiThread {
-            if (currentYueTurn.isNotEmpty()) {
-                appendLine("Yue: ${currentYueTurn.toString().trim()} [interrupted]")
-                currentYueTurn.clear()
-            }
-            renderTranscript()
-        }
-    }
-
-    override fun onSessionError(message: String) {
-        runOnUiThread {
-            appendLine("[Voice Socket Error: $message]")
-            Toast.makeText(this, "Yue Voice: $message", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun updateVoiceUiState(state: VoiceSessionState, customMsg: String?) {
-        binding.jarvisOrbView.setSessionState(state)
-        val preset = prefs.themePreset
-
-        val statusLabel = when (state) {
-            VoiceSessionState.IDLE -> getString(R.string.status_idle)
-            VoiceSessionState.CONNECTING -> getString(R.string.status_connecting)
-            VoiceSessionState.CONNECTED -> getString(R.string.status_connected)
-            VoiceSessionState.LISTENING -> getString(R.string.status_ready)
-            VoiceSessionState.PROCESSING -> customMsg ?: getString(R.string.status_processing)
-            VoiceSessionState.SPEAKING -> getString(R.string.status_speaking)
-            VoiceSessionState.RECONNECTING -> customMsg ?: getString(R.string.status_reconnecting)
-            VoiceSessionState.ERROR -> customMsg ?: "Connection error — tap mic to retry"
-        }
-        binding.tvMicStatus.text = statusLabel
-
-        val activeVoice = state == VoiceSessionState.LISTENING || state == VoiceSessionState.SPEAKING
-        binding.roxWaveformView.setVoiceState(pendingVoiceLevel, activeVoice)
-        binding.micOuterHalo.visibility = if (activeVoice) View.VISIBLE else View.INVISIBLE
-
-        if (activeVoice || state == VoiceSessionState.CONNECTED || state == VoiceSessionState.PROCESSING) {
-            binding.btnMic.setImageResource(R.drawable.ic_mic)
-            binding.btnMic.backgroundTintList = ColorStateList.valueOf(
-                Color.argb(95, Color.red(preset.accentColor), Color.green(preset.accentColor), Color.blue(preset.accentColor))
-            )
-            binding.btnMic.imageTintList = ColorStateList.valueOf(preset.orbCoreLight)
-        } else {
-            binding.btnMic.setImageResource(R.drawable.ic_mic_off)
-            binding.btnMic.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#24FFFFFF"))
-            binding.btnMic.imageTintList = ColorStateList.valueOf(
-                ContextCompat.getColor(this, R.color.text_primary)
-            )
-        }
-
-        val dotColor = when (state) {
-            VoiceSessionState.IDLE -> ContextCompat.getColor(this, R.color.text_muted)
-            VoiceSessionState.CONNECTING, VoiceSessionState.RECONNECTING -> ContextCompat.getColor(this, R.color.accent_amber)
-            VoiceSessionState.ERROR -> ContextCompat.getColor(this, R.color.accent_red)
-            else -> preset.accentColor
-        }
-        binding.topStatusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
-    }
-
-    // ── Profile & Memory Modal (Rox Screenshot 4 & 5) ──
-
-    private fun showProfileAndMemoryDialog() {
-        val view = layoutInflater.inflate(R.layout.dialog_profile_memory, null)
-        val btnClose = view.findViewById<View>(R.id.btnCloseProfile)
-        val ivPhoto = view.findViewById<ImageView>(R.id.ivProfilePhoto)
-        val etFirst = view.findViewById<EditText>(R.id.etFirstName)
-        val etLast = view.findViewById<EditText>(R.id.etLastName)
-        val tvVoiceLbl = view.findViewById<TextView>(R.id.tvVoiceSelectionLabel)
-        val btnMale = view.findViewById<TextView>(R.id.btnVoiceMalePuck)
-        val btnFemale = view.findViewById<TextView>(R.id.btnVoiceFemaleKore)
-        val etKey = view.findViewById<EditText>(R.id.etProfileApiKey)
-        val btnShowKey = view.findViewById<TextView>(R.id.btnToggleApiKeyVis)
-        val btnClearKey = view.findViewById<TextView>(R.id.btnClearApiKey)
-        val etAlways = view.findViewById<EditText>(R.id.etAlwaysRemembered)
-
-        val headerSaved = view.findViewById<View>(R.id.headerSavedByYue)
-        val tvSavedTitle = view.findViewById<TextView>(R.id.tvSavedByYueTitle)
-        val tvSavedBody = view.findViewById<TextView>(R.id.tvSavedByYueBody)
-        val btnEditSaved = view.findViewById<View>(R.id.btnEditSavedMemories)
-
-        val headerRem = view.findViewById<View>(R.id.headerReminders)
-        val tvRemTitle = view.findViewById<TextView>(R.id.tvRemindersTitle)
-        val btnAddRem = view.findViewById<View>(R.id.btnAddReminderInline)
-        val boxRem = view.findViewById<LinearLayout>(R.id.boxRemindersList)
-
-        val headerRout = view.findViewById<View>(R.id.headerRoutines)
-        val tvRoutTitle = view.findViewById<TextView>(R.id.tvRoutinesTitle)
-        val btnAddRout = view.findViewById<View>(R.id.btnAddRoutineInline)
-        val boxRout = view.findViewById<LinearLayout>(R.id.boxRoutinesList)
-
-        val tvSyncHint = view.findViewById<TextView>(R.id.tvProfileSyncHint)
-        val btnSave = view.findViewById<Button>(R.id.btnSaveProfile)
-        val tvAcctEmail = view.findViewById<TextView>(R.id.tvProfileAccountEmail)
-        val tvProvider = view.findViewById<TextView>(R.id.tvAccountProviderTag)
-        val btnSignIn = view.findViewById<Button>(R.id.btnProfileGoogleSignIn)
-        val btnSignOut = view.findViewById<Button>(R.id.btnProfileSignOut)
-        val btnDelAcct = view.findViewById<View>(R.id.btnProfileDeleteAccount)
-        val btnSelfTest = view.findViewById<Button>(R.id.btnProfileSelfTest)
-
-        etFirst.setText(prefs.firstName)
-        etLast.setText(prefs.lastName)
-        etKey.setText(prefs.apiKey)
-        etAlways.setText(prefs.alwaysRememberedMemory)
-
-        var selectedVoice = prefs.voice
-        var keyVisible = false
-
-        fun updateVoiceButtons() {
-            val isMale = selectedVoice.equals("Puck", ignoreCase = true) ||
-                selectedVoice.equals("Charon", ignoreCase = true) ||
-                selectedVoice.equals("Fenrir", ignoreCase = true)
-            tvVoiceLbl.text = if (isMale) "Voice: Male ($selectedVoice)" else "Voice: Female ($selectedVoice)"
-            btnMale.setBackgroundResource(if (isMale) R.drawable.bg_rox_glass_pill else 0)
-            btnFemale.setBackgroundResource(if (!isMale) R.drawable.bg_rox_glass_pill else 0)
-        }
-
-        btnMale.setOnClickListener {
-            selectedVoice = "Puck"
-            updateVoiceButtons()
-        }
-        btnFemale.setOnClickListener {
-            selectedVoice = "Kore"
-            updateVoiceButtons()
-        }
-        updateVoiceButtons()
-
-        btnShowKey.setOnClickListener {
-            keyVisible = !keyVisible
-            etKey.inputType = if (keyVisible) {
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            } else {
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            }
-            etKey.setSelection(etKey.text?.length ?: 0)
-            btnShowKey.text = if (keyVisible) "Hide" else "Show"
-        }
-        btnClearKey.setOnClickListener {
-            etKey.setText("")
-            prefs.apiKey = ""
-        }
-
-        fun refreshProfileLists() {
-            val photoFile = File(prefs.profilePhotoPath)
-            if (prefs.profilePhotoPath.isNotBlank() && photoFile.exists()) {
-                val bmp = BitmapFactory.decodeFile(photoFile.absolutePath)
-                if (bmp != null) {
-                    ivPhoto.setPadding(0, 0, 0, 0)
-                    ivPhoto.imageTintList = null
-                    ivPhoto.setImageBitmap(bmp)
-                }
-            }
-
-            val savedList = memoryRepository.getAll()
-            tvSavedTitle.text = "Saved by Yue (${savedList.size})"
-            tvSavedBody.text = if (savedList.isEmpty()) {
-                "Nothing saved yet. Say 'Yue, remember this...'"
-            } else {
-                savedList.joinToString("\n\n") { "• [${it.category}] ${it.content}" }
-            }
-
-            val reminders = profileDataManager.getReminders()
-            tvRemTitle.text = "Reminders (${reminders.size})"
-            boxRem.removeAllViews()
-            if (reminders.isEmpty()) {
-                boxRem.addView(TextView(this).apply {
-                    text = "No reminders yet. Say 'Remind me to…' or tap + Add."
-                    textSize = 12f
-                    setTextColor(ContextCompat.getColor(context, R.color.text_muted))
-                })
-            } else {
-                for (r in reminders) {
-                    val row = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        setPadding(0, 6, 0, 6)
-                    }
-                    val tv = TextView(this).apply {
-                        text = "${if (r.completed) "✓ " else "• "}${r.text}"
-                        textSize = 13f
-                        setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    }
-                    val rm = TextView(this).apply {
-                        text = "✕"
-                        textSize = 14f
-                        setPadding(16, 0, 4, 0)
-                        setTextColor(ContextCompat.getColor(context, R.color.text_muted))
-                        setOnClickListener {
-                            profileDataManager.removeReminderById(r.id)
-                            refreshProfileLists()
-                        }
-                    }
-                    row.addView(tv)
-                    row.addView(rm)
-                    boxRem.addView(row)
-                }
-            }
-
-            val routines = profileDataManager.getRoutines()
-            tvRoutTitle.text = "Routines (${routines.size})"
-            boxRout.removeAllViews()
-            for (rt in routines) {
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setBackgroundResource(R.drawable.bg_rox_glass_pill)
-                    setPadding(24, 16, 20, 16)
-                    val lp = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    )
-                    lp.bottomMargin = 10
-                    layoutParams = lp
-                }
-                val topRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                }
-                val tvT = TextView(this).apply {
-                    text = rt.title
-                    textSize = 14f
-                    setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                val btnRun = TextView(this).apply {
-                    text = "Run"
-                    textSize = 12f
-                    setPadding(14, 2, 14, 2)
-                    setTextColor(ContextCompat.getColor(context, R.color.accent_mint))
-                    setOnClickListener {
-                        voiceSessionManager.sendTextTurn("Run my '${rt.title}' routine (${rt.steps}).")
-                        Toast.makeText(this@MainActivity, "Running '${rt.title}'…", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                val btnDel = TextView(this).apply {
-                    text = "✕"
-                    textSize = 14f
-                    setPadding(12, 0, 0, 0)
-                    setTextColor(ContextCompat.getColor(context, R.color.text_muted))
-                    setOnClickListener {
-                        profileDataManager.removeRoutineById(rt.id)
-                        refreshProfileLists()
-                    }
-                }
-                val tvS = TextView(this).apply {
-                    text = rt.steps
-                    textSize = 11f
-                    setTextColor(ContextCompat.getColor(context, R.color.text_muted))
-                }
-                topRow.addView(tvT)
-                topRow.addView(btnRun)
-                topRow.addView(btnDel)
-                card.addView(topRow)
-                card.addView(tvS)
-                boxRout.addView(card)
-            }
-
-            val user = FirebaseBackend.currentUser(this, prefs)
-            if (user != null) {
-                tvAcctEmail.text = user.email ?: user.displayName ?: user.uid
-                tvProvider.text = "Google / Cloud"
-                tvSyncHint.text = "Cloud Sync: ${prefs.lastCloudSyncStatus}"
-                btnSignIn.visibility = View.GONE
-                btnSignOut.visibility = View.VISIBLE
-            } else {
-                tvAcctEmail.text = "Local device storage active"
-                tvProvider.text = "No server account needed"
-                tvSyncHint.text = "No server account needed"
-                btnSignIn.visibility = View.VISIBLE
-                btnSignOut.visibility = View.GONE
-            }
-        }
-
-        headerSaved.setOnClickListener {
-            tvSavedBody.visibility = if (tvSavedBody.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
-        headerRem.setOnClickListener {
-            boxRem.visibility = if (boxRem.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
-        headerRout.setOnClickListener {
-            boxRout.visibility = if (boxRout.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
-        btnEditSaved.setOnClickListener { showAddManualMemoryDialog() }
-        btnAddRem.setOnClickListener {
-            boxRem.visibility = View.VISIBLE
-            showAddReminderDialog { refreshProfileLists() }
-        }
-        btnAddRout.setOnClickListener {
-            boxRout.visibility = View.VISIBLE
-            showAddRoutineDialog { refreshProfileLists() }
-        }
-        ivPhoto.setOnClickListener { profilePhotoPicker.launch("image/*") }
-
-        btnSignIn.setOnClickListener { launchAccountSignInOptions() }
-        btnSignOut.setOnClickListener {
-            FirebaseBackend.signOut(this, prefs)
-            refreshProfileLists()
-            Toast.makeText(this, "Signed out", Toast.LENGTH_SHORT).show()
-        }
-        btnDelAcct.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Delete Account Data")
-                .setMessage("Sign out & delete Firebase Auth user if signed in, or clear local profile data?")
-                .setPositiveButton("Delete") { _, _ ->
-                    uiScope.launch {
-                        val user = FirebaseBackend.currentUser(this@MainActivity, prefs)
-                        if (user != null) {
-                            FirebaseBackend.deleteCurrentAccount(this@MainActivity, prefs)
-                        }
-                        prefs.firstName = ""
-                        prefs.lastName = ""
-                        prefs.alwaysRememberedMemory = ""
-                        memoryRepository.clearAll()
-                        refreshProfileLists()
-                        Toast.makeText(this@MainActivity, "Account & local profile cleared", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-        btnSelfTest.setOnClickListener { runSelfTestAndShowDialog() }
-
-        val dialog = AlertDialog.Builder(this)
-            .setView(view)
-            .create()
-
-        btnClose.setOnClickListener { dialog.dismiss() }
-        btnSave.setOnClickListener {
-            prefs.firstName = etFirst.text.toString()
-            prefs.lastName = etLast.text.toString()
-            prefs.voice = selectedVoice
-            prefs.apiKey = etKey.text.toString()
-            prefs.alwaysRememberedMemory = etAlways.text.toString()
-            if (prefs.firstName.isNotBlank()) {
-                val full = listOf(prefs.firstName, prefs.lastName).filter { it.isNotBlank() }.joinToString(" ")
-                memoryRepository.addOrUpdate("identity", "User's name is $full", "profile")
-            }
-            memoryRepository.syncWithCloudAndFolder {
-                runOnUiThread { profileRefreshHook?.invoke() }
-            }
-            Toast.makeText(this, "Profile & Memory saved!", Toast.LENGTH_SHORT).show()
-            dialog.dismiss()
-        }
-
-        profileRefreshHook = { refreshProfileLists() }
-        dialog.setOnDismissListener { profileRefreshHook = null }
-        refreshProfileLists()
-        dialog.show()
     }
 
     private fun saveSelectedProfilePhoto(uri: Uri) {
@@ -1006,25 +1853,11 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                 dest.outputStream().use { out -> input.copyTo(out) }
             }
             prefs.profilePhotoPath = dest.absolutePath
-            profileRefreshHook?.invoke()
-            Toast.makeText(this, "Profile photo updated", Toast.LENGTH_SHORT).show()
+            refreshProfileScreen()
+            showToast("Profile photo updated")
         } catch (e: Exception) {
-            Toast.makeText(this, "Photo error: ${e.message}", Toast.LENGTH_SHORT).show()
+            showToast("Photo error: ${e.message}")
         }
-    }
-
-    private fun showAddReminderDialog(onAdded: () -> Unit) {
-        val et = EditText(this).apply { hint = "e.g. Call clinic at 5 PM" }
-        AlertDialog.Builder(this)
-            .setTitle("New Reminder")
-            .setView(et)
-            .setPositiveButton("Add") { _, _ ->
-                if (profileDataManager.addReminder(et.text.toString()) != null) {
-                    onAdded()
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun showAddRoutineDialog(onAdded: () -> Unit) {
@@ -1069,199 +1902,6 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             .show()
     }
 
-    // ── Complete 12-Section Settings & Diagnostics Sheet ──
-
-    private fun showFullSettingsDialog() {
-        val view = layoutInflater.inflate(R.layout.dialog_settings, null)
-
-        val btnEmerald = view.findViewById<Button>(R.id.btnThemeEmerald)
-        val btnCyan = view.findViewById<Button>(R.id.btnThemeCyan)
-        val btnViolet = view.findViewById<Button>(R.id.btnThemeViolet)
-        val btnRose = view.findViewById<Button>(R.id.btnThemeRose)
-
-        val swScreenRead = view.findViewById<SwitchMaterial>(R.id.swSetScreenReading)
-        val swScreenCtrl = view.findViewById<SwitchMaterial>(R.id.swSetScreenControl)
-        val swHeyYue = view.findViewById<SwitchMaterial>(R.id.swSetHeyYue)
-        val swBgAssist = view.findViewById<SwitchMaterial>(R.id.swSetBackgroundAssistant)
-        val swNotif = view.findViewById<SwitchMaterial>(R.id.swSetNotificationAccess)
-        val swSensitive = view.findViewById<SwitchMaterial>(R.id.swSetSensitiveConfirm)
-        val tvPermSummary = view.findViewById<TextView>(R.id.tvPermissionsSummary)
-        val btnGrantMic = view.findViewById<Button>(R.id.btnGrantMicPermission)
-        val btnOpenAcc = view.findViewById<Button>(R.id.btnOpenAccessibilitySettings)
-
-        val etApiKey = view.findViewById<EditText>(R.id.etApiKey)
-        val spModel = view.findViewById<Spinner>(R.id.spModel)
-        val spVoice = view.findViewById<Spinner>(R.id.spVoice)
-        val etPrompt = view.findViewById<EditText>(R.id.etSystemPrompt)
-        val swPtt = view.findViewById<SwitchMaterial>(R.id.swPushToTalk)
-        val swV1Voice = view.findViewById<SwitchMaterial>(R.id.swV1MinimalVoice)
-        val btnResetPrompt = view.findViewById<Button>(R.id.btnResetPrompt)
-
-        val swEnableVrm = view.findViewById<SwitchMaterial>(R.id.swEnableVrmAvatar)
-        val tvVrmStatus = view.findViewById<TextView>(R.id.tvVrmStatus)
-        val spVrmQuality = view.findViewById<Spinner>(R.id.spVrmQuality)
-        val btnImportVrm = view.findViewById<Button>(R.id.btnImportVrm)
-        val btnResetVrm = view.findViewById<Button>(R.id.btnResetDefaultVrm)
-
-        val tvFb = view.findViewById<TextView>(R.id.tvFirebaseStatus)
-        val tvFolder = view.findViewById<TextView>(R.id.tvMemoryFolderStatus)
-        val etBackendUrl = view.findViewById<EditText>(R.id.etBackendUrl)
-        val btnPickGs = view.findViewById<Button>(R.id.btnImportGoogleServices)
-        val btnPickFolder = view.findViewById<Button>(R.id.btnSelectMemoryFolder)
-        val btnConnectApps = view.findViewById<Button>(R.id.btnOpenConnectApps)
-        val btnTestBackend = view.findViewById<Button>(R.id.btnTestBackendHealth)
-        val tvSha1 = view.findViewById<TextView>(R.id.tvSigningSha1)
-        val tvDiag = view.findViewById<TextView>(R.id.tvDiagnostics)
-        val btnSelfTest = view.findViewById<Button>(R.id.btnRefreshDiagnostics)
-        val btnClearLogs = view.findViewById<Button>(R.id.btnClearCrashes)
-
-        etApiKey.setText(prefs.apiKey)
-        etPrompt.setText(prefs.systemPrompt)
-        etBackendUrl.setText(prefs.backendServerUrl)
-        swPtt.isChecked = prefs.pushToTalk
-        swV1Voice.isChecked = prefs.v1MinimalVoiceMode
-        swSensitive.isChecked = prefs.requireSensitiveConfirmation
-
-        spModel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, Prefs.SUPPORTED_MODELS)
-        spModel.setSelection(Prefs.SUPPORTED_MODELS.indexOf(prefs.model).coerceAtLeast(0))
-
-        spVoice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, Prefs.SUPPORTED_VOICES)
-        spVoice.setSelection(Prefs.SUPPORTED_VOICES.indexOf(prefs.voice).coerceAtLeast(0))
-
-        val qualityNames = VrmQuality.entries.map { it.title }
-        spVrmQuality.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, qualityNames)
-        spVrmQuality.setSelection(VrmQuality.entries.indexOf(prefs.vrmQuality).coerceAtLeast(0))
-
-        var populating = false
-        fun refreshDialogState() {
-            populating = true
-            swScreenRead.isChecked = prefs.screenReadingEnabled && ScreenCaptureManager.hasConsent
-            swScreenCtrl.isChecked = YueAccessibilityService.isEnabled(this)
-            swHeyYue.isChecked = prefs.heyYueEnabled && hasMicPermission()
-            swBgAssist.isChecked = prefs.bubbleOnHeyYue && prefs.callAssistantEnabled
-            swNotif.isChecked = YueNotificationListener.isEnabled(this)
-            swEnableVrm.isChecked = prefs.vrmEnabled
-
-            val micState = if (hasMicPermission()) "Granted" else "Denied"
-            val accState = if (YueAccessibilityService.isEnabled(this)) "Active" else "Inactive"
-            val projState = if (ScreenCaptureManager.hasConsent) "Consented" else "Off"
-            val notifState = if (YueNotificationListener.isEnabled(this)) "Active" else "Off"
-            tvPermSummary.text = "7. Mic: $micState | 8. Accessibility: $accState | ScreenCap: $projState | Notif: $notifState"
-
-            tvVrmStatus.text = vrmAvatarController.lastTelemetrySummary
-            val fbReady = FirebaseBackend.isConfigured(this, prefs)
-            val fbParsed = if (fbReady) FirebaseBackend.parseGoogleServicesJson(prefs.firebaseConfigJson, packageName) else null
-            tvFb.text = "Firebase: ${if (fbReady) "Linked (${fbParsed?.projectId ?: "OK"})" else "Not linked"}"
-            tvFolder.text = if (memoryRepository.isLocalFolderConfigured()) {
-                "SAF Folder: ${prefs.localMemoryFolderLabel}"
-            } else {
-                "SAF Folder: Not selected"
-            }
-            tvSha1.text = "App Signing SHA-1: ${FirebaseBackend.getAppSigningSha1(this)}"
-            tvDiag.text = buildDiagnosticsReport()
-            populating = false
-        }
-
-        btnEmerald.setOnClickListener { applyThemePreset(RoxThemePreset.EMERALD) }
-        btnCyan.setOnClickListener { applyThemePreset(RoxThemePreset.CYAN) }
-        btnViolet.setOnClickListener { applyThemePreset(RoxThemePreset.VIOLET) }
-        btnRose.setOnClickListener { applyThemePreset(RoxThemePreset.ROSE) }
-
-        swScreenRead.setOnCheckedChangeListener { _, checked ->
-            if (!populating) handleScreenReadingToggle(checked)
-        }
-        swScreenCtrl.setOnCheckedChangeListener { _, checked ->
-            if (!populating) handleScreenControlToggle(checked)
-        }
-        swHeyYue.setOnCheckedChangeListener { _, checked ->
-            if (!populating) handleHeyYueToggle(checked)
-        }
-        swBgAssist.setOnCheckedChangeListener { _, checked ->
-            if (!populating) {
-                prefs.bubbleOnHeyYue = checked
-                prefs.callAssistantEnabled = checked
-                syncDropdownSwitches()
-            }
-        }
-        swNotif.setOnCheckedChangeListener { _, _ ->
-            if (!populating) handleNotificationAccessToggle()
-        }
-        swSensitive.setOnCheckedChangeListener { _, checked ->
-            if (!populating) prefs.requireSensitiveConfirmation = checked
-        }
-        swEnableVrm.setOnCheckedChangeListener { _, checked ->
-            if (!populating) {
-                prefs.vrmEnabled = checked
-                vrmAvatarController.syncEnabledState()
-                refreshDialogState()
-            }
-        }
-
-        btnGrantMic.setOnClickListener {
-            if (hasMicPermission()) {
-                Toast.makeText(this, "Microphone permission is already granted", Toast.LENGTH_SHORT).show()
-            } else {
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
-        btnOpenAcc.setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        btnResetPrompt.setOnClickListener {
-            prefs.resetSystemPromptToDefault()
-            etPrompt.setText(prefs.systemPrompt)
-        }
-        btnImportVrm.setOnClickListener { vrmPickerLauncher.launch(arrayOf("*/*")) }
-        btnResetVrm.setOnClickListener {
-            vrmAvatarController.switchToDefaultModel()
-            refreshDialogState()
-            Toast.makeText(this, "Switched to Default Yue VRM", Toast.LENGTH_SHORT).show()
-        }
-        btnPickGs.setOnClickListener { googleServicesPickerLauncher.launch(arrayOf("application/json", "*/*")) }
-        btnPickFolder.setOnClickListener { folderPickerLauncher.launch(null) }
-        btnConnectApps.setOnClickListener { showConnectAppsDialog() }
-        btnTestBackend.setOnClickListener {
-            prefs.backendServerUrl = etBackendUrl.text.toString()
-            uiScope.launch {
-                val res = ExternalBackendClient.checkHealth(prefs)
-                latestBackendStatusText = res.label
-                refreshDialogState()
-                Toast.makeText(this@MainActivity, res.label, Toast.LENGTH_LONG).show()
-            }
-        }
-        btnSelfTest.setOnClickListener {
-            tvDiag.text = buildDiagnosticsReport()
-            Toast.makeText(this, "Diagnostics refreshed", Toast.LENGTH_SHORT).show()
-        }
-        btnClearLogs.setOnClickListener {
-            prefs.clearCrashReports()
-            prefs.clearActionLogs()
-            refreshDialogState()
-        }
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Yue Settings & Diagnostics")
-            .setView(view)
-            .setPositiveButton("Save") { _, _ ->
-                prefs.apiKey = etApiKey.text.toString()
-                prefs.model = spModel.selectedItem.toString()
-                prefs.voice = spVoice.selectedItem.toString()
-                prefs.systemPrompt = etPrompt.text.toString().ifBlank { Prefs.DEFAULT_SYSTEM_PROMPT }
-                prefs.pushToTalk = swPtt.isChecked
-                prefs.v1MinimalVoiceMode = swV1Voice.isChecked
-                prefs.backendServerUrl = etBackendUrl.text.toString()
-                val qSel = VrmQuality.entries[spVrmQuality.selectedItemPosition]
-                vrmAvatarController.applyQuality(qSel)
-                checkOptionalBackendHealth()
-                Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Close", null)
-            .create()
-
-        settingsRefreshHook = { refreshDialogState() }
-        dialog.setOnDismissListener { settingsRefreshHook = null }
-        refreshDialogState()
-        dialog.show()
-    }
-
     private fun buildDiagnosticsReport(): String {
         val diag = voiceSessionManager.getAudioDiagnostics()
         val (wsSent, wsRecv) = voiceSessionManager.getWsCounters()
@@ -1271,14 +1911,16 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             vrmAvatarController.gpuRendererName
         )
         return buildString {
-            appendLine("=== YUE 2.0 SYSTEM DIAGNOSTICS ===")
+            appendLine("=== YUE 2.0 (v5.0.0) DIAGNOSTICS ===")
             appendLine("Voice State : ${voiceSessionManager.currentState}")
             appendLine("Live Socket : ${voiceSessionManager.getLastWsStatus()} (Tx=$wsSent Rx=$wsRecv)")
             appendLine("API Key     : ${Prefs.maskSecret(prefs.apiKey)}")
-            appendLine("Orb FPS     : ${binding.jarvisOrbView.currentFps} FPS | Theme: ${prefs.themePreset.label}")
+            appendLine("Theme / Orb : ${prefs.themePreset.label} | ${prefs.orbProfile} (${binding.incHome.jarvisOrbView.currentFps} FPS)")
             appendLine("VRM Status  : ${vrmAvatarController.lastTelemetrySummary}")
             appendLine("Device RAM  : ${cap.availableRamMb}/${cap.totalRamMb} MB free (${cap.tier.label}, ${cap.thermalLabel})")
-            appendLine("Audio I/O   : In=${diag.inputSampleRateHz}Hz(${diag.activeMicSource}, ${diag.micChunksSent}pkts) Out=${diag.outputSampleRateHz}Hz Q=${diag.queueDepth} Drop=${diag.queueOverflows}")
+            appendLine("Audio I/O   : In=${diag.inputSampleRateHz}Hz(${diag.activeMicSource}, Focus=${diag.audioFocusState}, TxPkts=${diag.micChunksSent})")
+            appendLine("Audio VAD   : Starts=${diag.vadSpeechStarts} Ends=${diag.vadSpeechEnds} BargeIn=${diag.vadBargeIns} Floor=${String.format(Locale.US, "%.4f", diag.noiseFloorRms)}")
+            appendLine("Audio Out   : ${diag.outputSampleRateHz}Hz Q=${diag.queueDepth} Drop=${diag.queueOverflows} Muted=${diag.isSpeakerMuted}")
             appendLine("Music State : ${phoneAgentExecutor.musicStatusSummary()}")
             appendLine("Permissions : Mic=${hasMicPermission()} | Acc=${YueAccessibilityService.isEnabled(this@MainActivity)} | Notif=${YueNotificationListener.isEnabled(this@MainActivity)} | ScreenCap=${ScreenCaptureManager.hasConsent}")
             appendLine("Backend     : $latestBackendStatusText")
@@ -1313,29 +1955,24 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             contentResolver.openInputStream(uri)?.use { stream ->
                 val res = vrmAvatarController.importAndValidateVrm(stream, docName)
                 if (res.isSuccess) {
-                    Toast.makeText(this, res.getOrDefault("VRM imported"), Toast.LENGTH_LONG).show()
+                    showToast(res.getOrDefault("VRM imported"))
+                    refreshStudioScreen()
+                    renderGalleryScreen()
                 } else {
-                    Toast.makeText(
-                        this,
-                        "Invalid VRM: ${res.exceptionOrNull()?.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    showToast("Invalid VRM: ${res.exceptionOrNull()?.message}")
                 }
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "VRM import error: ${e.message}", Toast.LENGTH_LONG).show()
+            showToast("VRM import error: ${e.message}")
         }
-        settingsRefreshHook?.invoke()
     }
 
     private fun checkOptionalBackendHealth() {
         uiScope.launch {
             latestBackendStatusText = ExternalBackendClient.checkHealth(prefs).label
-            settingsRefreshHook?.invoke()
+            if (activeScreen == ScreenId.SETTINGS) refreshSettingsScreen()
         }
     }
-
-    // ── Firebase Auth, Memory Brain, Connect Apps Helpers ──
 
     private fun onMemoryFolderSelected(uri: Uri) {
         try {
@@ -1347,13 +1984,12 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             prefs.memorySetupDismissed = true
             memoryRepository.syncWithCloudAndFolder { status ->
                 runOnUiThread {
-                    settingsRefreshHook?.invoke()
-                    profileRefreshHook?.invoke()
-                    Toast.makeText(this, "Folder linked: $label ($status)", Toast.LENGTH_LONG).show()
+                    refreshProfileScreen()
+                    showToast("Folder linked: $label ($status)")
                 }
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "Folder error: ${e.message}", Toast.LENGTH_LONG).show()
+            showToast("Folder error: ${e.message}")
         }
     }
 
@@ -1366,15 +2002,10 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             prefs.firebaseConfigJson = rawJson
             if (parsed.webClientId.isNotBlank()) prefs.firebaseWebClientId = parsed.webClientId
             val ok = FirebaseBackend.ensureInitialized(this, prefs)
-            settingsRefreshHook?.invoke()
-            profileRefreshHook?.invoke()
-            Toast.makeText(
-                this,
-                if (ok) "Linked Firebase: ${parsed.projectId}" else "Firebase init failed",
-                Toast.LENGTH_LONG
-            ).show()
+            refreshProfileScreen()
+            showToast(if (ok) "Linked Firebase: ${parsed.projectId}" else "Firebase init failed")
         } catch (e: Exception) {
-            Toast.makeText(this, "Firebase error: ${e.message}", Toast.LENGTH_LONG).show()
+            showToast("Firebase error: ${e.message}")
         }
     }
 
@@ -1387,14 +2018,11 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                     memoryRepository.addOrUpdate("identity", "User's name is ${user?.displayName}", "google_auth")
                 }
                 memoryRepository.syncWithCloudAndFolder {
-                    runOnUiThread {
-                        profileRefreshHook?.invoke()
-                        settingsRefreshHook?.invoke()
-                    }
+                    runOnUiThread { refreshProfileScreen() }
                 }
-                Toast.makeText(this@MainActivity, "Signed in as ${user?.email}", Toast.LENGTH_LONG).show()
+                showToast("Signed in as ${user?.email}")
             } else {
-                Toast.makeText(this@MainActivity, "Sign-In: ${res.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                showToast("Sign-In: ${res.exceptionOrNull()?.message}")
             }
         }
     }
@@ -1424,12 +2052,10 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                 uiScope.launch {
                     val r = FirebaseBackend.signInWithEmail(this@MainActivity, prefs, etEmail.text.toString(), etPass.text.toString())
                     if (r.isSuccess) {
-                        memoryRepository.syncWithCloudAndFolder {
-                            runOnUiThread { profileRefreshHook?.invoke() }
-                        }
-                        Toast.makeText(this@MainActivity, "Signed in!", Toast.LENGTH_SHORT).show()
+                        memoryRepository.syncWithCloudAndFolder { runOnUiThread { refreshProfileScreen() } }
+                        showToast("Signed in!")
                     } else {
-                        Toast.makeText(this@MainActivity, "Login failed: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                        showToast("Login failed: ${r.exceptionOrNull()?.message}")
                     }
                 }
             }
@@ -1443,39 +2069,11 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                         etName.text.toString()
                     )
                     if (r.isSuccess) {
-                        memoryRepository.syncWithCloudAndFolder {
-                            runOnUiThread { profileRefreshHook?.invoke() }
-                        }
-                        Toast.makeText(this@MainActivity, "Account created!", Toast.LENGTH_SHORT).show()
+                        memoryRepository.syncWithCloudAndFolder { runOnUiThread { refreshProfileScreen() } }
+                        showToast("Account created!")
                     } else {
-                        Toast.makeText(this@MainActivity, "Sign up failed: ${r.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                        showToast("Sign up failed: ${r.exceptionOrNull()?.message}")
                     }
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun showAddManualMemoryDialog() {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 8)
-        }
-        val spCat = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("identity", "work", "preference", "fact"))
-        }
-        val etFact = EditText(this).apply { hint = "Remember something important about you" }
-        box.addView(spCat)
-        box.addView(etFact)
-
-        AlertDialog.Builder(this)
-            .setTitle("Save Memory")
-            .setView(box)
-            .setPositiveButton("Save") { _, _ ->
-                val txt = etFact.text.toString().trim()
-                if (txt.isNotEmpty()) {
-                    memoryRepository.addOrUpdate(spCat.selectedItem.toString(), txt, "manual")
-                    profileRefreshHook?.invoke()
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -1506,9 +2104,9 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     private fun authorizeGmailInbox() {
         uiScope.launch {
             when (val res = GmailApiClient.authorizeOrRefresh(this@MainActivity, prefs)) {
-                is GmailAuthOutcome.Authorized -> Toast.makeText(this@MainActivity, "Gmail Inbox authorized!", Toast.LENGTH_LONG).show()
+                is GmailAuthOutcome.Authorized -> showToast("Gmail Inbox authorized!")
                 is GmailAuthOutcome.NeedsConsent -> gmailAuthLauncher.launch(IntentSenderRequest.Builder(res.pendingIntent.intentSender).build())
-                is GmailAuthOutcome.Failed -> Toast.makeText(this@MainActivity, "Gmail OAuth: ${res.message}", Toast.LENGTH_LONG).show()
+                is GmailAuthOutcome.Failed -> showToast("Gmail OAuth: ${res.message}")
             }
         }
     }
@@ -1541,7 +2139,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                     bearerToken = etToken.text.toString(),
                     description = etDesc.text.toString()
                 )
-                Toast.makeText(this, "Webhook added", Toast.LENGTH_SHORT).show()
+                showToast("Webhook added")
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -1550,7 +2148,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     private fun showManageConnectorsDialog() {
         val items = connectedAppsRepository.getAll()
         if (items.isEmpty()) {
-            Toast.makeText(this, "No custom webhooks connected yet", Toast.LENGTH_SHORT).show()
+            showToast("No custom webhooks connected yet")
             return
         }
         val labels = items.map { "${it.name} (${it.method}) — ${it.url}" }.toTypedArray()
@@ -1558,10 +2156,14 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             .setTitle("Connected Apps (Tap to Remove)")
             .setItems(labels) { _, which ->
                 connectedAppsRepository.removeByName(items[which].name)
-                Toast.makeText(this, "Removed ${items[which].name}", Toast.LENGTH_SHORT).show()
+                showToast("Removed ${items[which].name}")
             }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    private fun toggleVisibility(view: View) {
+        view.visibility = if (view.visibility == View.VISIBLE) View.GONE else View.VISIBLE
     }
 
     private fun hasMicPermission(): Boolean {
@@ -1571,33 +2173,20 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun appendLine(line: String) {
-        if (transcriptBuffer.length > 5000) {
-            transcriptBuffer.delete(0, transcriptBuffer.length - 3000)
-        }
-        if (transcriptBuffer.isNotEmpty()) transcriptBuffer.append('\n')
-        transcriptBuffer.append(line)
-        renderTranscript()
+    private fun nowTime(): String {
+        return SimpleDateFormat("h:mm a", Locale.US).format(Date())
     }
 
-    private fun renderTranscript() {
-        val display = buildString {
-            append(transcriptBuffer)
-            if (currentUserTurn.isNotEmpty()) {
-                if (isNotEmpty()) append('\n')
-                append("You: ").append(currentUserTurn)
-            }
-            if (currentYueTurn.isNotEmpty()) {
-                if (isNotEmpty()) append('\n')
-                append("Yue: ").append(currentYueTurn)
-            }
-        }
-        binding.transcriptText.text = display.ifBlank {
-            "Tap the Mic button to talk to Yue, or type below."
-        }
-        binding.transcriptScroll.post {
-            binding.transcriptScroll.fullScroll(View.FOCUS_DOWN)
-        }
+    private val hideToastRunnable = Runnable {
+        binding.toastPill.visibility = View.GONE
+    }
+
+    private fun showToast(msg: String) {
+        if (msg.isBlank()) return
+        binding.toastPill.text = msg
+        binding.toastPill.visibility = View.VISIBLE
+        mainHandler.removeCallbacks(hideToastRunnable)
+        mainHandler.postDelayed(hideToastRunnable, 2400L)
     }
 
     private fun installCrashRecorder() {
@@ -1617,27 +2206,34 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     override fun onPause() {
         super.onPause()
         isActivityPaused.set(true)
-        binding.jarvisOrbView.setPaused(true)
-        binding.roxWaveformView.setPaused(true)
+        binding.incHome.jarvisOrbView.setPaused(true)
+        binding.incHome.yueWaveformView.setPaused(true)
+        binding.incLiveModel.liveWaveformView.setPaused(true)
         vrmAvatarController.setPaused(true)
+        mainHandler.removeCallbacks(monitorRefreshRunnable)
     }
 
     override fun onResume() {
         super.onResume()
         isActivityPaused.set(false)
-        binding.jarvisOrbView.setPaused(false)
-        binding.roxWaveformView.setPaused(false)
+        val orbVisible = activeScreen == ScreenId.HOME && !prefs.homeVrmMode
+        binding.incHome.jarvisOrbView.setPaused(!orbVisible)
+        binding.incHome.yueWaveformView.setPaused(false)
+        binding.incLiveModel.liveWaveformView.setPaused(false)
         vrmAvatarController.setPaused(false)
         vrmAvatarController.pushSystemPressure()
-        syncDropdownSwitches()
-        settingsRefreshHook?.invoke()
+        refreshSettingsScreen()
+        if (activeScreen == ScreenId.MONITOR) {
+            refreshMonitorScreen()
+            mainHandler.postDelayed(monitorRefreshRunnable, 1000L)
+        }
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            if (transcriptBuffer.length > 1500) {
-                transcriptBuffer.delete(0, transcriptBuffer.length - 1000)
+            while (chatMessages.size > 40) {
+                chatMessages.removeAt(0)
             }
             vrmAvatarController.pushSystemPressure()
         }
@@ -1645,8 +2241,6 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
 
     override fun onDestroy() {
         YueAccessibilityService.onAutomationStateChanged = null
-        settingsRefreshHook = null
-        profileRefreshHook = null
         mainHandler.removeCallbacksAndMessages(null)
         uiScope.cancel()
         voiceSessionManager.release()

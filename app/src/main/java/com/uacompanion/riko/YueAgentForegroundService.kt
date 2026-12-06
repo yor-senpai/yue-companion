@@ -36,7 +36,7 @@ class YueAgentForegroundService : Service() {
                 val title = if (intent.action == ACTION_START_PROJECTION) {
                     "Yue Screen Reading Ready"
                 } else {
-                    "Yue Background Assistant Active"
+                    "Yue Live Assistant Active"
                 }
                 val notification = buildNotification(title)
                 val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -138,10 +138,18 @@ class YueAgentForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, YueAgentForegroundService::class.java).apply {
-                action = ACTION_STOP
+            if (!isRunning) return
+            try {
+                val intent = Intent(context, YueAgentForegroundService::class.java).apply {
+                    action = ACTION_STOP
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
+                try {
+                    context.stopService(Intent(context, YueAgentForegroundService::class.java))
+                } catch (_: Exception) {
+                }
             }
-            context.startService(intent)
         }
     }
 }

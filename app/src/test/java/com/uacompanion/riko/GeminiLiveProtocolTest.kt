@@ -385,4 +385,119 @@ class GeminiLiveProtocolTest {
         assertFalse(setup.has("tools"))
         assertEquals("models/gemini-2.5-flash-native-audio-preview-12-2025", setup.getString("model"))
     }
+
+    @Test
+    fun voiceStateMachine_enforces10StatesAndValidTransitions() {
+        assertEquals(10, VoiceSessionState.entries.size)
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.IDLE, VoiceSessionState.CONNECTING))
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.CONNECTING, VoiceSessionState.CONNECTED))
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.CONNECTED, VoiceSessionState.LISTENING))
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.LISTENING, VoiceSessionState.USER_SPEAKING))
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.USER_SPEAKING, VoiceSessionState.PROCESSING))
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.PROCESSING, VoiceSessionState.YUE_SPEAKING))
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.YUE_SPEAKING, VoiceSessionState.LISTENING))
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.LISTENING, VoiceSessionState.RECONNECTING))
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.RECONNECTING, VoiceSessionState.ERROR))
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.LISTENING, VoiceSessionState.STOPPING))
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.STOPPING, VoiceSessionState.IDLE))
+
+        // Invalid jumps must be rejected so mic/playback loops cannot thrash state
+        assertFalse(VoiceStateMachine.canTransition(VoiceSessionState.IDLE, VoiceSessionState.LISTENING))
+        assertFalse(VoiceStateMachine.canTransition(VoiceSessionState.IDLE, VoiceSessionState.YUE_SPEAKING))
+        assertFalse(VoiceStateMachine.canTransition(VoiceSessionState.STOPPING, VoiceSessionState.LISTENING))
+        assertFalse(VoiceStateMachine.canTransition(VoiceSessionState.STOPPING, VoiceSessionState.CONNECTED))
+
+        assertTrue(VoiceStateMachine.isActiveSession(VoiceSessionState.LISTENING))
+        assertTrue(VoiceStateMachine.isActiveSession(VoiceSessionState.YUE_SPEAKING))
+        assertFalse(VoiceStateMachine.isActiveSession(VoiceSessionState.IDLE))
+        assertFalse(VoiceStateMachine.isActiveSession(VoiceSessionState.ERROR))
+        assertFalse(VoiceStateMachine.isActiveSession(VoiceSessionState.STOPPING))
+    }
+
+    @Test
+    fun voiceActivityDetector_handlesPreRollHangoverEchoGuardAndBargeIn() {
+        val vad = VoiceActivityDetector(
+            preRollCapacity = 4,
+            onsetFramesRequired = 2,
+            silenceHangoverFrames = 3,
+            bargeInFramesRequired = 2
+        )
+        val quiet = ByteArray(64)
+        val voice = ByteArray(64) { 0x3F }
+
+        // Pre-speech ambient frames stay quiet and warm pre-roll buffer
+        val q1 = vad.processFrame(quiet, rms = 0.01f, isYueSpeaking = false, nowMs = 100L)
+        assertEquals(VadEvent.NONE, q1.event)
+        assertFalse(vad.isUserSpeaking)
+
+        // Two consecutive speech frames trigger SPEECH_STARTED with buffered pre-roll
+        val s1 = vad.processFrame(voice, rms = 0.12f, isYueSpeaking = false, nowMs = 140L)
+        assertEquals(VadEvent.NONE, s1.event)
+        val s2 = vad.processFrame(voice, rms = 0.14f, isYueSpeaking = false, nowMs = 180L)
+        assertEquals(VadEvent.SPEECH_STARTED, s2.event)
+        assertTrue(s2.framesToSend.size >= 2)
+        assertTrue(vad.isUserSpeaking)
+
+        // Sustained silence ends user utterance cleanly after hangover frames
+        vad.processFrame(quiet, rms = 0.005f, isYueSpeaking = false, nowMs = 220L)
+        vad.processFrame(quiet, rms = 0.005f, isYueSpeaking = false, nowMs = 260L)
+        val end = vad.processFrame(quiet, rms = 0.005f, isYueSpeaking = false, nowMs = 300L)
+        assertEquals(VadEvent.SPEECH_ENDED, end.event)
+        assertFalse(vad.isUserSpeaking)
+
+        // Normal room level during Yue playback is echo-gated, whereas loud speech triggers BARGE_IN
+        val bleed = vad.processFrame(voice, rms = 0.09f, isYueSpeaking = true, nowMs = 500L)
+        assertEquals(VadEvent.NONE, bleed.event)
+        val b1 = vad.processFrame(voice, rms = 0.35f, isYueSpeaking = true, nowMs = 540L)
+        assertEquals(VadEvent.NONE, b1.event)
+        val b2 = vad.processFrame(voice, rms = 0.38f, isYueSpeaking = true, nowMs = 580L)
+        assertEquals(VadEvent.BARGE_IN, b2.event)
+    }
+
+    @Test
+    fun pcmLipSyncAnalyzer_extractsVisemesAndZerosOnSilence() {
+        val sampleCount = 480
+        val voiced = ByteArray(sampleCount * 2)
+        for (i in 0 until sampleCount) {
+            val s = (kotlin.math.sin(i * 0.18) * 16000.0).toInt().toShort()
+            voiced[i * 2] = (s.toInt() and 0xFF).toByte()
+            voiced[i * 2 + 1] = ((s.toInt() shr 8) and 0xFF).toByte()
+        }
+
+        val active = PcmLipSyncAnalyzer.analyze(voiced, voiced.size, isSpeaking = true)
+        assertTrue(active.isSpeaking)
+        assertTrue(active.rms > 0.1f)
+        assertTrue(active.aa > 0.1f)
+        assertTrue(active.jaw > 0.05f)
+
+        val muted = PcmLipSyncAnalyzer.analyze(voiced, voiced.size, isSpeaking = false)
+        assertFalse(muted.isSpeaking)
+        assertEquals(0f, muted.jaw, 0.0001f)
+
+        val quiet = ByteArray(sampleCount * 2)
+        val silent = PcmLipSyncAnalyzer.analyze(quiet, quiet.size, isSpeaking = true)
+        assertFalse(silent.isSpeaking)
+        assertEquals(0f, silent.aa, 0.0001f)
+    }
+
+    @Test
+    fun emotionContextAnalyzer_andPresetsMapCleanly() {
+        assertEquals(YueEmotion.HAPPY, EmotionContextAnalyzer.inferFromTranscript("Haha, that is wonderful!"))
+        assertEquals(YueEmotion.SAD, EmotionContextAnalyzer.inferFromTranscript("Sorry, that failed to connect."))
+        assertEquals(YueEmotion.THINKING, EmotionContextAnalyzer.inferFromTranscript("Let me check your calendar."))
+        assertEquals(YueEmotion.SURPRISED, EmotionContextAnalyzer.inferFromTranscript("Whoa, no way!"))
+        assertEquals(YueEmotion.CONFIDENT, EmotionContextAnalyzer.inferFromTranscript("Done, alarm is set for 7 AM."))
+        assertEquals(YueEmotion.CURIOUS, EmotionContextAnalyzer.inferFromTranscript("Which playlist did you mean?"))
+
+        assertEquals(VrmQuality.AUTOMATIC, VrmQuality.fromName("AUTO"))
+        assertEquals(VrmQuality.AUTOMATIC, VrmQuality.fromName("AUTOMATIC"))
+        assertEquals(VrmQuality.MEDIUM, VrmQuality.fromName("BALANCED"))
+        assertEquals(VrmQuality.MEDIUM, VrmQuality.fromName("MEDIUM"))
+        assertEquals(VrmQuality.LOW, VrmQuality.fromName("low"))
+        assertEquals(VrmQuality.HIGH, VrmQuality.fromName("HIGH"))
+
+        assertEquals(YueThemePreset.MIDNIGHT, YueThemePreset.fromKey("EMERALD"))
+        assertEquals(YueThemePreset.OBSIDIAN, YueThemePreset.fromKey("OBSIDIAN"))
+        assertEquals(YueThemePreset.DUSK, YueThemePreset.fromKey("dusk"))
+    }
 }

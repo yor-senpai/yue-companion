@@ -1,663 +1,484 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/yueRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
     android:fitsSystemWindows="true">
 
-    <!-- 1. Rox-Inspired Glossy 3D Breathing Orb + Atmospheric Gradient Backdrop -->
-    <com.uacompanion.riko.JarvisOrbView
-        android:id="@+id/jarvisOrbView"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent" />
-
-    <!-- 2. Optional Modular 3D VRM Avatar Stage (only active when user enables VRM in Avatar Settings) -->
+    <!-- 9 Yue 2.0 Screens -->
     <FrameLayout
-        android:id="@+id/vrmContainer"
+        android:id="@+id/screenContainer"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:visibility="gone" />
+        android:layout_height="match_parent">
 
-    <!-- 3. Minimal Top Navigation Bar (Profile Left • Yue Pill Center • Menu Right) -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top"
-        android:orientation="vertical"
-        android:paddingHorizontal="18dp"
-        android:paddingTop="14dp">
+        <include
+            android:id="@+id/incHome"
+            layout="@layout/screen_home" />
 
-        <RelativeLayout
-            android:layout_width="match_parent"
-            android:layout_height="48dp">
+        <include
+            android:id="@+id/incChat"
+            layout="@layout/screen_chat"
+            android:visibility="gone" />
 
-            <ImageButton
-                android:id="@+id/btnProfile"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_alignParentStart="true"
-                android:layout_centerVertical="true"
-                android:background="@drawable/bg_rox_glass_circle"
-                android:contentDescription="Profile and Memory"
-                android:padding="11dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_person"
-                app:tint="@color/text_primary" />
+        <include
+            android:id="@+id/incProfile"
+            layout="@layout/screen_profile"
+            android:visibility="gone" />
 
-            <LinearLayout
-                android:id="@+id/yueTitlePill"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:layout_centerInParent="true"
-                android:background="@drawable/bg_rox_glass_pill"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingHorizontal="20dp">
+        <include
+            android:id="@+id/incSettings"
+            layout="@layout/screen_settings"
+            android:visibility="gone" />
 
-                <View
-                    android:id="@+id/topStatusDot"
-                    android:layout_width="7dp"
-                    android:layout_height="7dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/bg_rox_glass_circle"
-                    android:backgroundTint="@color/text_muted" />
+        <include
+            android:id="@+id/incLiveModel"
+            layout="@layout/screen_live_model"
+            android:visibility="gone" />
 
-                <TextView
-                    android:id="@+id/tvYueTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/app_name"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
+        <include
+            android:id="@+id/incStudio"
+            layout="@layout/screen_studio"
+            android:visibility="gone" />
 
-            <ImageButton
-                android:id="@+id/btnMenu"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_alignParentEnd="true"
-                android:layout_centerVertical="true"
-                android:background="@drawable/bg_rox_glass_circle"
-                android:contentDescription="Settings Menu"
-                android:padding="10dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_more_vert"
-                app:tint="@color/text_primary" />
-        </RelativeLayout>
+        <include
+            android:id="@+id/incMonitor"
+            layout="@layout/screen_monitor"
+            android:visibility="gone" />
 
-        <!-- Visible Screen Automation Safety Bar (shown only when Accessibility/Vision Automation runs) -->
-        <LinearLayout
-            android:id="@+id/automationBanner"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/bg_rox_glass_pill"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="14dp"
-            android:paddingTop="6dp"
-            android:paddingEnd="8dp"
-            android:paddingBottom="6dp"
-            android:visibility="gone">
+        <include
+            android:id="@+id/incGallery"
+            layout="@layout/screen_gallery"
+            android:visibility="gone" />
 
-            <TextView
-                android:id="@+id/tvAutomationStep"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxWidth="210dp"
-                android:maxLines="1"
-                android:text="Screen Agent Active"
-                android:textColor="@color/accent_mint"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnStopAutomation"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="28dp"
-                android:layout_marginStart="8dp"
-                android:backgroundTint="@color/accent_red"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="2dp"
-                android:text="Stop"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="11sp" />
-        </LinearLayout>
-    </LinearLayout>
-
-    <!-- 4. Bottom Waveform, Status & Large Microphone Controls (Rox Layout) -->
-    <FrameLayout
-        android:id="@+id/bottomVoiceDock"
-        android:layout_width="match_parent"
-        android:layout_height="196dp"
-        android:layout_gravity="bottom"
-        android:paddingBottom="22dp">
-
-        <com.uacompanion.riko.RoxWaveformView
-            android:id="@+id/roxWaveformView"
-            android:layout_width="match_parent"
-            android:layout_height="76dp"
-            android:layout_gravity="bottom"
-            android:layout_marginBottom="46dp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:gravity="center_horizontal"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/tvMicStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
-                android:text="@string/status_idle"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp" />
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <!-- Left Glass Button: Dedicated Chat Sheet -->
-                <ImageButton
-                    android:id="@+id/btnToggleChat"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_marginEnd="28dp"
-                    android:background="@drawable/bg_rox_glass_circle"
-                    android:contentDescription="Open Chat"
-                    android:padding="13dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_chat"
-                    app:tint="@color/text_primary" />
-
-                <!-- Center Large Glowing Mic Ring & Button -->
-                <FrameLayout
-                    android:layout_width="96dp"
-                    android:layout_height="96dp"
-                    android:gravity="center">
-
-                    <View
-                        android:id="@+id/micOuterHalo"
-                        android:layout_width="94dp"
-                        android:layout_height="94dp"
-                        android:layout_gravity="center"
-                        android:background="@drawable/bg_rox_glass_circle"
-                        android:backgroundTint="#1E10B981"
-                        android:visibility="invisible" />
-
-                    <ImageButton
-                        android:id="@+id/btnMic"
-                        android:layout_width="68dp"
-                        android:layout_height="68dp"
-                        android:layout_gravity="center"
-                        android:background="@drawable/bg_rox_glass_circle"
-                        android:contentDescription="Voice Microphone"
-                        android:padding="20dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/ic_mic_off"
-                        app:tint="@color/text_primary" />
-                </FrameLayout>
-
-                <!-- Right Glass Button: Screen Capture / Camera Vision -->
-                <ImageButton
-                    android:id="@+id/btnScreenVision"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="28dp"
-                    android:background="@drawable/bg_rox_glass_circle"
-                    android:contentDescription="Screen Reading and Quick Actions"
-                    android:padding="13dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_camera"
-                    app:tint="@color/text_primary" />
-            </LinearLayout>
-        </LinearLayout>
+        <include
+            android:id="@+id/incAbout"
+            layout="@layout/screen_about"
+            android:visibility="gone" />
     </FrameLayout>
 
-    <!-- 5. Dedicated Glassmorphic Chat & Command Sheet (for text conversations & action logs) -->
+    <!-- Visible Accessibility / Vision Automation Safety Bar -->
     <LinearLayout
-        android:id="@+id/chatDrawerPanel"
-        android:layout_width="match_parent"
-        android:layout_height="430dp"
-        android:layout_gravity="bottom"
-        android:layout_marginHorizontal="12dp"
-        android:layout_marginBottom="14dp"
-        android:background="@drawable/bg_rox_glass_dropdown"
-        android:orientation="vertical"
-        android:padding="14dp"
+        android:id="@+id/automationBanner"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="66dp"
+        android:background="@drawable/bg_yue_glass_pill"
+        android:elevation="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
         android:visibility="gone">
 
-        <LinearLayout
-            android:layout_width="match_parent"
+        <TextView
+            android:id="@+id/tvAutomationStep"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingBottom="8dp">
+            android:ellipsize="end"
+            android:maxWidth="210dp"
+            android:maxLines="1"
+            android:text="Screen Agent Active"
+            android:textColor="@color/accent_lavender"
+            android:textSize="12sp" />
 
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Yue Chat &amp; Activity"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btnChatConnectApps"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:background="@drawable/bg_rox_glass_pill"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingHorizontal="12dp"
-                android:text="Apps"
-                android:textAllCaps="false"
-                android:textColor="@color/accent_mint"
-                android:textSize="11sp" />
-
-            <ImageButton
-                android:id="@+id/btnCloseChat"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_rox_glass_circle"
-                android:contentDescription="Close Chat"
-                android:padding="8dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_close"
-                app:tint="@color/text_primary" />
-        </LinearLayout>
-
-        <ScrollView
-            android:id="@+id/transcriptScroll"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_rox_glass_card"
-            android:padding="12dp">
-
-            <TextView
-                android:id="@+id/transcriptText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:lineSpacingExtra="4dp"
-                android:text="Tap the Mic button to talk to Yue, or type below."
-                android:textColor="@color/text_primary"
-                android:textIsSelectable="true"
-                android:textSize="13sp" />
-        </ScrollView>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <EditText
-                android:id="@+id/inputMessage"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_rox_input"
-                android:hint="@string/hint_message"
-                android:imeOptions="actionSend"
-                android:inputType="textCapSentences|textMultiLine"
-                android:maxLines="3"
-                android:paddingHorizontal="14dp"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_muted"
-                android:textSize="13sp" />
-
-            <ImageButton
-                android:id="@+id/btnSend"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_rox_glass_circle"
-                android:backgroundTint="@color/accent_emerald"
-                android:contentDescription="Send Message"
-                android:padding="11dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_send"
-                app:tint="#FFFFFF" />
-        </LinearLayout>
+        <Button
+            android:id="@+id/btnStopAutomation"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_yue_btn_danger"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="2dp"
+            android:text="Stop"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp" />
     </LinearLayout>
 
-    <!-- 6. Rox-Style Top-Right Translucent Settings Dropdown Overlay -->
+    <!-- Yue Status Toast Pill -->
+    <TextView
+        android:id="@+id/toastPill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="68dp"
+        android:background="@drawable/bg_yue_glass_pill"
+        android:elevation="16dp"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="8dp"
+        android:text="Updated"
+        android:textColor="@color/text_primary"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <!-- Slide-out Yue Navigation Drawer -->
     <FrameLayout
-        android:id="@+id/settingsDropdownScrim"
+        android:id="@+id/drawerOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:clickable="true"
-        android:focusable="true"
+        android:elevation="24dp"
         android:visibility="gone">
 
+        <View
+            android:id="@+id/drawerBackdrop"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#A605030C"
+            android:clickable="true"
+            android:focusable="true" />
+
         <LinearLayout
-            android:id="@+id/settingsDropdownCard"
-            android:layout_width="292dp"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_marginTop="74dp"
-            android:layout_marginEnd="18dp"
-            android:background="@drawable/bg_rox_glass_dropdown"
+            android:id="@+id/drawerPanel"
+            android:layout_width="300dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="start"
+            android:background="@drawable/bg_yue_drawer"
             android:clickable="true"
             android:focusable="true"
-            android:orientation="vertical"
-            android:paddingHorizontal="18dp"
-            android:paddingVertical="14dp">
+            android:orientation="vertical">
 
-            <!-- Colour Row -->
-            <LinearLayout
-                android:id="@+id/rowDropColour"
+            <!-- Brand Header -->
+            <RelativeLayout
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="18dp"
+                android:paddingTop="24dp"
+                android:paddingBottom="16dp">
 
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:src="@drawable/ic_palette"
+                <ImageButton
+                    android:id="@+id/btnCloseDrawer"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_alignParentEnd="true"
+                    android:background="@drawable/bg_yue_glass_circle"
+                    android:contentDescription="Close navigation"
+                    android:padding="8dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_close"
                     app:tint="@color/text_secondary" />
 
-                <TextView
-                    android:layout_width="0dp"
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:layout_weight="1"
-                    android:text="Colour"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp" />
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
 
-                <View
-                    android:id="@+id/viewDropColourDot"
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/bg_rox_glass_circle"
-                    android:backgroundTint="@color/accent_emerald" />
+                    <ImageView
+                        android:layout_width="60dp"
+                        android:layout_height="60dp"
+                        android:background="@drawable/bg_yue_surface_card"
+                        android:padding="12dp"
+                        android:src="@drawable/ic_yue_emblem" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="›"
-                    android:textColor="@color/text_muted"
-                    android:textSize="18sp" />
-            </LinearLayout>
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Yue 2.0"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Personal AI Companion"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </RelativeLayout>
 
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
-                android:layout_marginVertical="6dp"
-                android:background="#22FFFFFF" />
+                android:background="#1AC4A5FF" />
 
-            <!-- Screen reading -->
-            <LinearLayout
+            <!-- Drawer Navigation List -->
+            <ScrollView
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="8dp">
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:padding="12dp">
 
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:id="@+id/drawerNavList"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
                     android:orientation="vertical">
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Screen reading"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
+                    <LinearLayout
+                        android:id="@+id/navOrb"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="4dp"
+                        android:background="@drawable/bg_yue_drawer_item_active"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="12dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Yue can see what is on your screen"
-                        android:textColor="@color/text_muted"
-                        android:textSize="11sp" />
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:src="@drawable/ic_yue_emblem" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:text="Yue Orb"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/navChat"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="4dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="12dp">
+
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:src="@drawable/ic_chat"
+                            app:tint="@color/text_secondary" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:text="Chat"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="14sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/navProfile"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="4dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="12dp">
+
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:src="@drawable/ic_person"
+                            app:tint="@color/text_secondary" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:text="Profile &amp; Memory"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="14sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/navLive"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="4dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="12dp">
+
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:src="@drawable/ic_box"
+                            app:tint="@color/text_secondary" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:text="Live Model (VRM)"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="14sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/navStudio"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="4dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="12dp">
+
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:src="@drawable/ic_palette"
+                            app:tint="@color/text_secondary" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:text="3D Model Studio"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="14sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/navGallery"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="4dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="12dp">
+
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:src="@drawable/ic_image"
+                            app:tint="@color/text_secondary" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:text="Gallery"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="14sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/navMonitor"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="4dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="12dp">
+
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:src="@drawable/ic_activity"
+                            app:tint="@color/text_secondary" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:text="System &amp; Orb Monitor"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="14sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/navSettings"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="4dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="12dp">
+
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:src="@drawable/ic_settings"
+                            app:tint="@color/text_secondary" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:text="Settings"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="14sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/navAbout"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="12dp">
+
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:src="@drawable/ic_info"
+                            app:tint="@color/text_secondary" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:text="About"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="14sp" />
+                    </LinearLayout>
                 </LinearLayout>
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/swDropScreenReading"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
-
-            <!-- Screen control -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="8dp">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Screen control"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Yue can tap, type and scroll for you"
-                        android:textColor="@color/text_muted"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/swDropScreenControl"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
-
-            <!-- Hey Yue -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="8dp">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Hey Yue"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Background assistant readiness"
-                        android:textColor="@color/text_muted"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/swDropHeyYue"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
-
-            <!-- Bubble on Hey Yue -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="8dp">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Bubble on Hey Yue"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Listen cleanly without opening full UI"
-                        android:textColor="@color/text_muted"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/swDropBubbleHeyYue"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
-
-            <!-- Call assistant -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="8dp">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Call assistant"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Read caller &amp; manage calls by voice"
-                        android:textColor="@color/text_muted"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/swDropCallAssistant"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
-
-            <!-- Notification access -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="8dp">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Notification access"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Read notifications &amp; verify music playback"
-                        android:textColor="@color/text_muted"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/swDropNotifAccess"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
+            </ScrollView>
 
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
-                android:layout_marginTop="6dp"
-                android:layout_marginBottom="8dp"
-                android:background="#22FFFFFF" />
+                android:background="#1AC4A5FF" />
 
-            <!-- Link to full 12-section Settings & Diagnostics -->
             <LinearLayout
-                android:id="@+id/btnOpenFullSettings"
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:clickable="true"
-                android:focusable="true"
+                android:layout_height="wrap_content"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:paddingHorizontal="18dp"
+                android:paddingVertical="14dp">
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="All Settings, VRM &amp; Diagnostics"
-                    android:textColor="@color/accent_mint"
-                    android:textSize="13sp"
+                    android:text="Yue 2.0 · v5.0"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Purple Edition"
+                    android:textColor="@color/accent_lavender"
+                    android:textSize="11sp"
                     android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="›"
-                    android:textColor="@color/accent_mint"
-                    android:textSize="18sp" />
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>

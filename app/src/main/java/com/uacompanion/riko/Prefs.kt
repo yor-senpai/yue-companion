@@ -1,65 +1,86 @@
 package com.uacompanion.riko
 
 import android.content.Context
-import android.graphics.Color
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class RoxThemePreset(
+enum class YueThemePreset(
     val key: String,
     val label: String,
+    val isLight: Boolean,
     val bgTopColor: Int,
+    val bgSecondaryColor: Int,
     val bgGlowColor: Int,
+    val surfaceColor: Int,
+    val cardColor: Int,
+    val textPrimaryColor: Int,
+    val textSecondaryColor: Int,
+    val textMutedColor: Int,
     val orbCoreLight: Int,
     val orbCoreMid: Int,
     val orbCoreDeep: Int,
-    val accentColor: Int
+    val accentColor: Int,
+    val accentBlueViolet: Int
 ) {
-    EMERALD(
-        key = "EMERALD",
-        label = "Emerald",
-        bgTopColor = Color.parseColor("#030907"),
-        bgGlowColor = Color.parseColor("#0B3B2B"),
-        orbCoreLight = Color.parseColor("#6CF5CA"),
-        orbCoreMid = Color.parseColor("#18B788"),
-        orbCoreDeep = Color.parseColor("#094F42"),
-        accentColor = Color.parseColor("#18D69B")
+    MIDNIGHT(
+        key = "MIDNIGHT",
+        label = "Midnight",
+        isLight = false,
+        bgTopColor = 0xFF080611.toInt(),
+        bgSecondaryColor = 0xFF100B20.toInt(),
+        bgGlowColor = 0xFF251044.toInt(),
+        surfaceColor = 0xCC120D24.toInt(),
+        cardColor = 0xE0130E26.toInt(),
+        textPrimaryColor = 0xFFF5F0FF.toInt(),
+        textSecondaryColor = 0xFFA9A0BA.toInt(),
+        textMutedColor = 0xFF726887.toInt(),
+        orbCoreLight = 0xFFC4A5FF.toInt(),
+        orbCoreMid = 0xFF8B5CF6.toInt(),
+        orbCoreDeep = 0xFF251044.toInt(),
+        accentColor = 0xFFA855F7.toInt(),
+        accentBlueViolet = 0xFF6554FF.toInt()
     ),
-    CYAN(
-        key = "CYAN",
-        label = "Cyber Cyan",
-        bgTopColor = Color.parseColor("#03080D"),
-        bgGlowColor = Color.parseColor("#0B3147"),
-        orbCoreLight = Color.parseColor("#7CEEFF"),
-        orbCoreMid = Color.parseColor("#14A4C9"),
-        orbCoreDeep = Color.parseColor("#093952"),
-        accentColor = Color.parseColor("#22D3EE")
+    OBSIDIAN(
+        key = "OBSIDIAN",
+        label = "Obsidian",
+        isLight = false,
+        bgTopColor = 0xFF06050B.toInt(),
+        bgSecondaryColor = 0xFF0C0A16.toInt(),
+        bgGlowColor = 0xFF1E0D36.toInt(),
+        surfaceColor = 0xDB0E0B1A.toInt(),
+        cardColor = 0xEB0F0C1C.toInt(),
+        textPrimaryColor = 0xFFF5F0FF.toInt(),
+        textSecondaryColor = 0xFF9C93AE.toInt(),
+        textMutedColor = 0xFF655C78.toInt(),
+        orbCoreLight = 0xFFC4A5FF.toInt(),
+        orbCoreMid = 0xFF8B5CF6.toInt(),
+        orbCoreDeep = 0xFF1E0D36.toInt(),
+        accentColor = 0xFFA855F7.toInt(),
+        accentBlueViolet = 0xFF6554FF.toInt()
     ),
-    VIOLET(
-        key = "VIOLET",
-        label = "Moonlit Purple",
-        bgTopColor = Color.parseColor("#06050B"),
-        bgGlowColor = Color.parseColor("#271347"),
-        orbCoreLight = Color.parseColor("#D8B4FE"),
-        orbCoreMid = Color.parseColor("#8B5CF6"),
-        orbCoreDeep = Color.parseColor("#3B156E"),
-        accentColor = Color.parseColor("#A855F7")
-    ),
-    ROSE(
-        key = "ROSE",
-        label = "Crimson Rose",
-        bgTopColor = Color.parseColor("#0B0408"),
-        bgGlowColor = Color.parseColor("#42122A"),
-        orbCoreLight = Color.parseColor("#FDA4AF"),
-        orbCoreMid = Color.parseColor("#E11D74"),
-        orbCoreDeep = Color.parseColor("#631037"),
-        accentColor = Color.parseColor("#EC4899")
+    DUSK(
+        key = "DUSK",
+        label = "Soft Dusk",
+        isLight = true,
+        bgTopColor = 0xFFF6F3FC.toInt(),
+        bgSecondaryColor = 0xFFFFFFFF.toInt(),
+        bgGlowColor = 0xFFEAE2FA.toInt(),
+        surfaceColor = 0xEBFFFFFF.toInt(),
+        cardColor = 0xFFFFFFFF.toInt(),
+        textPrimaryColor = 0xFF171026.toInt(),
+        textSecondaryColor = 0xFF5E5275.toInt(),
+        textMutedColor = 0xFF8B7FA3.toInt(),
+        orbCoreLight = 0xFFC4A5FF.toInt(),
+        orbCoreMid = 0xFF8B5CF6.toInt(),
+        orbCoreDeep = 0xFF3D1E73.toInt(),
+        accentColor = 0xFF8B5CF6.toInt(),
+        accentBlueViolet = 0xFF6554FF.toInt()
     );
 
     companion object {
-        fun fromKey(raw: String?): RoxThemePreset {
-            return entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: EMERALD
+        fun fromKey(raw: String?): YueThemePreset {
+            return entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: MIDNIGHT
         }
     }
 }
@@ -125,6 +146,7 @@ class Prefs(context: Context) {
         get() = prefs.getString(KEY_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT) ?: DEFAULT_SYSTEM_PROMPT
         set(value) = prefs.edit().putString(KEY_SYSTEM_PROMPT, value).apply()
 
+    // Kept for legacy compatibility; Live Session never behaves as push-to-talk
     var pushToTalk: Boolean
         get() = prefs.getBoolean(KEY_PUSH_TO_TALK, false)
         set(value) = prefs.edit().putBoolean(KEY_PUSH_TO_TALK, value).apply()
@@ -162,10 +184,26 @@ class Prefs(context: Context) {
         get() = prefs.getString(KEY_ROUTINES_JSON, DEFAULT_ROUTINES_JSON) ?: DEFAULT_ROUTINES_JSON
         set(value) = prefs.edit().putString(KEY_ROUTINES_JSON, value).apply()
 
-    // Rox-Inspired Appearance & Settings Toggles
-    var themePreset: RoxThemePreset
-        get() = RoxThemePreset.fromKey(prefs.getString(KEY_THEME_PRESET, RoxThemePreset.EMERALD.key))
+    // Yue 2.0 Purple Appearance & Settings Toggles
+    var themePreset: YueThemePreset
+        get() = YueThemePreset.fromKey(prefs.getString(KEY_THEME_PRESET, YueThemePreset.MIDNIGHT.key))
         set(value) = prefs.edit().putString(KEY_THEME_PRESET, value.key).apply()
+
+    var orbProfile: String
+        get() = prefs.getString(KEY_ORB_PROFILE, "balanced") ?: "balanced"
+        set(value) = prefs.edit().putString(KEY_ORB_PROFILE, value.lowercase(Locale.US)).apply()
+
+    var reducedMotion: Boolean
+        get() = prefs.getBoolean(KEY_REDUCED_MOTION, false)
+        set(value) = prefs.edit().putBoolean(KEY_REDUCED_MOTION, value).apply()
+
+    var autoSpeak: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SPEAK, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_SPEAK, value).apply()
+
+    var homeVrmMode: Boolean
+        get() = prefs.getBoolean(KEY_HOME_VRM_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_HOME_VRM_MODE, value).apply()
 
     var screenReadingEnabled: Boolean
         get() = prefs.getBoolean(KEY_SCREEN_READING, false)
@@ -191,9 +229,9 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(KEY_SENSITIVE_CONFIRM, true)
         set(value) = prefs.edit().putBoolean(KEY_SENSITIVE_CONFIRM, value).apply()
 
-    // Optional Modular VRM Settings
+    // Modular VRM Settings
     var vrmEnabled: Boolean
-        get() = prefs.getBoolean(KEY_VRM_ENABLED, false)
+        get() = prefs.getBoolean(KEY_VRM_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_VRM_ENABLED, value).apply()
 
     var vrmQuality: VrmQuality
@@ -207,6 +245,10 @@ class Prefs(context: Context) {
     var customVrmName: String
         get() = prefs.getString(KEY_CUSTOM_VRM_NAME, "") ?: ""
         set(value) = prefs.edit().putString(KEY_CUSTOM_VRM_NAME, value).apply()
+
+    var galleryJson: String
+        get() = prefs.getString(KEY_GALLERY_JSON, "[]") ?: "[]"
+        set(value) = prefs.edit().putString(KEY_GALLERY_JSON, value).apply()
 
     // Firebase & External Backend configuration
     var firebaseConfigJson: String
@@ -305,6 +347,15 @@ class Prefs(context: Context) {
         ) {
             prefs.edit().putString(KEY_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT).apply()
         }
+        // Migrate away from Rox Emerald green theme to Yue Midnight Purple
+        val rawTheme = prefs.getString(KEY_THEME_PRESET, null)
+        if (rawTheme == "EMERALD" || rawTheme == "CYAN" || rawTheme == "VIOLET" || rawTheme == "ROSE") {
+            prefs.edit().putString(KEY_THEME_PRESET, YueThemePreset.MIDNIGHT.key).apply()
+        }
+        // Ensure push-to-talk never traps users on mic hold
+        if (prefs.getBoolean(KEY_PUSH_TO_TALK, false)) {
+            prefs.edit().putBoolean(KEY_PUSH_TO_TALK, false).apply()
+        }
     }
 
     companion object {
@@ -324,7 +375,12 @@ class Prefs(context: Context) {
         private const val KEY_REMINDERS_JSON = "profile_reminders_json"
         private const val KEY_ROUTINES_JSON = "profile_routines_json"
 
-        private const val KEY_THEME_PRESET = "rox_theme_preset"
+        private const val KEY_THEME_PRESET = "yue_theme_preset"
+        private const val KEY_ORB_PROFILE = "yue_orb_profile"
+        private const val KEY_REDUCED_MOTION = "yue_reduced_motion"
+        private const val KEY_AUTO_SPEAK = "yue_auto_speak"
+        private const val KEY_HOME_VRM_MODE = "yue_home_vrm_mode"
+
         private const val KEY_SCREEN_READING = "setting_screen_reading"
         private const val KEY_SCREEN_CONTROL = "setting_screen_control"
         private const val KEY_HEY_YUE = "setting_hey_yue"
@@ -336,6 +392,7 @@ class Prefs(context: Context) {
         private const val KEY_VRM_QUALITY = "vrm_quality"
         private const val KEY_USE_CUSTOM_VRM = "use_custom_vrm"
         private const val KEY_CUSTOM_VRM_NAME = "custom_vrm_name"
+        private const val KEY_GALLERY_JSON = "yue_gallery_json"
 
         private const val KEY_FIREBASE_CONFIG_JSON = "firebase_config_json"
         private const val KEY_FIREBASE_WEB_CLIENT_ID = "firebase_web_client_id"

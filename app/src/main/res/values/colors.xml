@@ -1,30 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Rox-inspired Deep Emerald Dark Palette -->
-    <color name="bg_dark">#030907</color>
-    <color name="bg_emerald_mist">#0A2A1E</color>
-    <color name="surface_panel">#CC0B1813</color>
-    <color name="surface_glass">#1EFFFFFF</color>
-    <color name="surface_card">#BF0D1F18</color>
-    <color name="surface_card_selected">#E6123326</color>
+    <!-- Yue 2.0 Midnight Purple Palette -->
+    <color name="bg_dark">#080611</color>
+    <color name="bg_secondary">#100B20</color>
+    <color name="bg_deep">#251044</color>
+    <color name="surface_panel">#CC120D24</color>
+    <color name="surface_glass">#1A8B5CF6</color>
+    <color name="surface_card">#C7120D24</color>
+    <color name="surface_card_solid">#130E26</color>
+    <color name="surface_card_selected">#478B5CF6</color>
+    <color name="bg_pill_translucent">#14FFFFFF</color>
 
-    <!-- Primary Emerald & Cyan Glows -->
-    <color name="accent_emerald">#10B981</color>
-    <color name="accent_teal">#2DD4BF</color>
-    <color name="accent_mint">#6EE7B7</color>
-    <color name="accent_cyan">#22D3EE</color>
+    <!-- Official Brand Icon Background -->
+    <color name="ic_launcher_background">#120A24</color>
+
+    <!-- Official Yue Purple Accents -->
+    <color name="accent_violet">#8B5CF6</color>
+    <color name="accent_electric">#A855F7</color>
+    <color name="accent_lavender">#C4A5FF</color>
+    <color name="accent_blue_violet">#6554FF</color>
     <color name="accent_purple">#A855F7</color>
-    <color name="accent_pink">#EC4899</color>
-    <color name="accent_rose">#F472B6</color>
-    <color name="accent_green">#10B981</color>
     <color name="accent_amber">#F59E0B</color>
-    <color name="accent_red">#EF4444</color>
+    <color name="accent_red">#F43F5E</color>
 
-    <!-- Typography & Borders -->
-    <color name="text_primary">#F2FBF7</color>
-    <color name="text_secondary">#99C4B4</color>
-    <color name="text_muted">#6E9688</color>
-    <color name="stroke_subtle">#2E6EE7B7</color>
-    <color name="stroke_glass">#29FFFFFF</color>
-    <color name="stroke_active">#CC2DD4BF</color>
+    <!-- Typography & Hairlines -->
+    <color name="text_primary">#F5F0FF</color>
+    <color name="text_secondary">#A9A0BA</color>
+    <color name="text_muted">#726887</color>
+    <color name="stroke_subtle">#24C4A5FF</color>
+    <color name="stroke_glass">#29C4A5FF</color>
+    <color name="stroke_active">#66A855F7</color>
 </resources>

@@ -1,16 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Yue</string>
-    <string name="status_idle">Tap the mic to start</string>
-    <string name="status_disconnected">Tap the mic to start</string>
+    <string name="status_idle">Idle · Ready</string>
+    <string name="status_disconnected">Offline · Start Live Session</string>
     <string name="status_connecting">Connecting…</string>
-    <string name="status_connected">Connected</string>
+    <string name="status_connected">Connected · Mic Muted</string>
     <string name="status_ready">Listening…</string>
+    <string name="status_user_speaking">User Speaking…</string>
     <string name="status_processing">Thinking…</string>
-    <string name="status_speaking">Speaking…</string>
+    <string name="status_speaking">Yue Speaking…</string>
     <string name="status_reconnecting">Reconnecting…</string>
-    <string name="status_muted">Online • Mic muted</string>
+    <string name="status_stopping">Stopping…</string>
+    <string name="status_muted">Connected · Mic Muted</string>
+    <string name="btn_start_live_session">Start Live Session</string>
+    <string name="btn_end_live_session">End Live Session</string>
     <string name="hint_message">Message Yue or give a phone command…</string>
     <string name="accessibility_service_desc">Lets Yue inspect visible screens, tap buttons, type into fields, and scroll inside connected Android apps when you enable Screen Control.</string>
-    <string name="default_system_prompt">You are Yue, a helpful real-time AI voice assistant and Android phone agent. Your name is Yue. Never introduce yourself as UA or Riko or Rox. Keep spoken replies natural, warm, and concise. When the user asks to play music, always use play_music to open and trigger playback cleanly and report playback honestly based on verified status. When asked to interact with phone apps, read the screen, check emails, manage reminders or routines, or save personal memories, call the matching tool and confirm the real result.</string>
+    <string name="default_system_prompt">You are Yue, a helpful real-time AI voice assistant and Android phone agent. Your name is Yue. Never introduce yourself as UA or Riko, and never refer to yourself as Rox. Keep spoken replies natural, warm, and concise. When the user asks to play music, always use play_music to open and trigger playback cleanly and report playback honestly based on verified status. When asked to interact with phone apps, read the screen, check emails, manage reminders or routines, or save personal memories, call the matching tool and confirm the real result.</string>
 </resources>

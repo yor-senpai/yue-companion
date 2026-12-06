@@ -73,20 +73,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Yue ${{ env.RELEASE_TAG }} (Rox-Inspired UI + Restored Voice Pipeline + Music Verification + Modular VRM)
+          name: Yue ${{ env.RELEASE_TAG }} (Yue 2.0 Purple UI + Hands-Free Live Voice + Expressive VRM)
           body: |
-            **Yue ${{ env.RELEASE_TAG }}** — Major upgrade combining the **Rox-Inspired Emerald Glass UI**, **Restored Version 1 Gemini Live WebSocket Voice Pipeline**, **Verified Music Playback Execution**, **Modular Optional 3D VRM**, **Device Intelligence**, and the official **Purple Y-Moon Brand Icon**.
+            **Yue ${{ env.RELEASE_TAG }}** — **Yue 2.0** major update featuring the **Purple Cosmic Glass UI**, **Hands-Free Gemini Live Voice Mode** with **10-State Audio Session Manager**, **Expressive Real-Time VRM Animation & 5-Viseme Lip Sync**, and **Low-End Android Adaptive Rendering**.
 
             ### Highlights in ${{ env.RELEASE_TAG }}
-            - **Restored V1 WebSocket Voice Pipeline + Centralized `VoiceSessionManager`**:
-              - Explicit 8-state machine (`IDLE`, `CONNECTING`, `CONNECTED`, `LISTENING`, `PROCESSING`, `SPEAKING`, `RECONNECTING`, `ERROR`)
-              - Single microphone owner, single active WebSocket connection, off-thread tool execution, bounded non-looping reconnect, and Pure V1 Voice toggle
-            - **Rox-Inspired Yue UI + Profile & Memory + 12-Section Settings**:
-              - Deep emerald/almost-black glassmorphism (`EMERALD`, `CYAN`, `VIOLET`, `ROSE`), glossy 3D orb, live waveform, slide-up Chat drawer, top-right translucent dropdown, full Profile & Memory modal (Photo, First/Last Name, Puck/Kore voice, Memory, Saved by Yue, Reminders, Routines, Account & Self Test)
-            - **Verified Music Playback (`MusicExecutionEngine`)**:
-              - Resolves song & artist metadata, opens the actual music app (`Spotify`, `YouTube Music`, `Apple Music`, etc.), triggers playback, and verifies real playback state (`MediaSessionManager` / `AudioManager.isMusicActive`) without falsely claiming search == playing
-            - **Modular Optional VRM Avatar (`VrmAvatarController`) + Y-Moon App Icon**:
-              - Toggleable 3D VRM support (`AUTOMATIC`/`HIGH`/`MEDIUM`/`LOW`, `.vrm` header validator, non-blocking fallback) plus adaptive purple Y-Moon launcher icons
-            - **Device Intelligence (`ScreenCaptureManager` + `YueAccessibilityService` + Foreground Service)**:
-              - User-authorized `MediaProjection` screen reading/OCR via Gemini Vision + Accessibility Screen Control with visible Stop Automation bar and sensitive-action confirmation
+            - **Hands-Free Live Session + Fixed Mic ON/OFF Loop (`VoiceSessionManager`, `AudioEngine`, `GeminiLiveClient`)**:
+              - Persistent toggle-based **Live Session** (`Start Live Session` / tap-only mic mute — never push-to-talk)
+              - Explicit **10-state machine** (`IDLE`, `CONNECTING`, `CONNECTED`, `LISTENING`, `USER_SPEAKING`, `PROCESSING`, `YUE_SPEAKING`, `RECONNECTING`, `ERROR`, `STOPPING`) preventing conflicting state transitions
+              - Single persistent `AudioRecord` + Android `AudioFocus` handling + adaptive VAD pre-roll/hangover & echo-tail guard + monotonic WebSocket generation guard preventing double `onError` & disconnect flicker
+              - Zero silent fallback to Android system TTS — real Gemini Live error reporting
+            - **Expressive Live VRM Avatar & Real-Time Lip Sync (`web-builder/src/`, `VrmAvatarController`)**:
+              - 5-viseme PCM formant analyzer (`aa`, `ih`, `ou`, `ee`, `oh` + `jaw`), automatic blinking, saccades, gaze, 8 emotion presets, breathing, gesture triggers, and modular timeline `MotionClipRegistry`
+              - Adaptive GPU/RAM quality profiles (`AUTO`, `LOW`, `BALANCED`, `HIGH`) with isolated WebView crash recovery
+            - **Yue 2.0 Purple UI (9 Complete Screens)**:
+              - Orb Home (with inline Orb ↔ 3D VRM switch), Chat & Voice Transcript, Profile & Memory, Settings, Live Model (VRM), 3D Model Studio, Gallery, System & Orb Monitor, and About
           files: ${{ env.APK_NAME }}

@@ -3,12 +3,14 @@ package com.uacompanion.riko
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -44,24 +46,36 @@ object VrmValidator {
     }
 }
 
+data class VrmTelemetrySnapshot(
+    val activeProfile: String = "BALANCED",
+    val liveFps: Int = 0,
+    val drawCalls: Int = 0,
+    val triangles: Int = 0,
+    val activeClip: String = "idle_breathing",
+    val emotion: String = "calm",
+    val avatarName: String = "Yue Default"
+)
+
 /**
- * Isolated modular controller for Yue's optional 3D VRM avatar renderer.
- * Never initialized when disabled; handles missing files, GPU failures,
- * model validation, quality adaptation, and lip-sync without affecting voice.
+ * Isolated modular controller for Yue's 3D VRM avatar renderer.
+ * Runs in an independent WebView container so WebGL/GPU crashes never block
+ * Gemini Live voice, audio playback, or chat, and allows independent recovery/restart.
  */
 class VrmAvatarController(
     private val context: Context,
     private val prefs: Prefs,
-    private val container: FrameLayout,
-    private val onStatusUpdate: (String) -> Unit
+    initialContainer: FrameLayout,
+    private val onStatusUpdate: (String) -> Unit,
+    private val onCrashStateChanged: (crashed: Boolean, message: String?) -> Unit = { _, _ -> }
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeContainer: FrameLayout = initialContainer
     private var webView: WebView? = null
     private var emptyStateView: TextView? = null
-    private val dispatchPending = AtomicBoolean(false)
+    private val lipSyncPending = AtomicBoolean(false)
 
     @Volatile
-    private var pendingMouthLevel = 0f
+    private var pendingLipSyncFrame: LipSyncFrame = LipSyncFrame.SILENT
 
     @Volatile
     private var isPaused = false
@@ -70,10 +84,23 @@ class VrmAvatarController(
     private var isViewerReady = false
 
     @Volatile
+    private var isRendererCrashed = false
+
+    @Volatile
     private var lastLoadedModelKey = ""
 
     @Volatile
-    var lastTelemetrySummary: String = "3D VRM Disabled (Using Rox Orb)"
+    private var lastSessionState: VoiceSessionState = VoiceSessionState.IDLE
+
+    @Volatile
+    private var lastEmotion: YueEmotion = YueEmotion.CALM
+
+    @Volatile
+    var lastTelemetrySummary: String = "3D VRM Ready on Demand"
+        private set
+
+    @Volatile
+    var latestTelemetry: VrmTelemetrySnapshot = VrmTelemetrySnapshot()
         private set
 
     @Volatile
@@ -89,17 +116,66 @@ class VrmAvatarController(
         return File(dir, "custom_avatar.vrm")
     }
 
-    fun syncEnabledState() {
+    fun isCrashed(): Boolean = isRendererCrashed
+
+    fun isReady(): Boolean = isViewerReady && !isRendererCrashed
+
+    fun attachToContainer(target: FrameLayout, shouldShow: Boolean) {
+        if (activeContainer !== target) {
+            webView?.let { wv ->
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                target.addView(wv)
+            }
+            emptyStateView?.let { tv ->
+                (tv.parent as? ViewGroup)?.removeView(tv)
+                target.addView(tv)
+            }
+            if (activeContainer !== target) {
+                activeContainer.visibility = View.GONE
+            }
+            activeContainer = target
+        }
+
+        if (!shouldShow || !prefs.vrmEnabled) {
+            target.visibility = View.GONE
+            webView?.evaluateJavascript("window.yueViewer && window.yueViewer.setAvatarVisible(false);", null)
+            return
+        }
+
+        target.visibility = View.VISIBLE
+        if (isRendererCrashed) {
+            return
+        }
+        ensureInitializedAndLoad()
+        webView?.evaluateJavascript("window.yueViewer && window.yueViewer.setAvatarVisible(true);", null)
+    }
+
+    fun syncEnabledState(shouldShowInActiveContainer: Boolean = false) {
+        if (!prefs.vrmEnabled) {
+            dispose()
+        } else if (shouldShowInActiveContainer) {
+            ensureInitializedAndLoad()
+        }
+    }
+
+    fun restartAvatar() {
+        isRendererCrashed = false
+        dispose(keepContainerGone = false)
+        onCrashStateChanged(false, null)
         if (prefs.vrmEnabled) {
             ensureInitializedAndLoad()
-        } else {
-            dispose()
         }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     fun ensureInitializedAndLoad() {
-        container.visibility = View.VISIBLE
+        if (!prefs.vrmEnabled) {
+            activeContainer.visibility = View.GONE
+            return
+        }
+        if (isRendererCrashed) return
+
+        activeContainer.visibility = View.VISIBLE
         if (prefs.useCustomVrm && !customVrmFile().exists()) {
             showEmptyFallback("Custom VRM missing.\nVoice & Assistant remain active — import a .vrm or switch to Default Yue.")
             return
@@ -132,10 +208,25 @@ class VrmAvatarController(
                     ): WebResourceResponse? {
                         return assetLoader.shouldInterceptRequest(request.url)
                     }
+
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: RenderProcessGoneDetail?
+                    ): Boolean {
+                        val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            detail?.didCrash() ?: true
+                        } else {
+                            true
+                        }
+                        handleRendererProcessCrash(
+                            if (crashed) "WebGL render process crashed" else "WebGL renderer killed to save memory"
+                        )
+                        return true // Prevent app process crash; voice & chat stay alive!
+                    }
                 }
             }
             webView = wv
-            container.addView(wv)
+            activeContainer.addView(wv)
         } else {
             hideEmptyFallback()
         }
@@ -156,7 +247,7 @@ class VrmAvatarController(
 
         if (!isViewerReady) {
             lastLoadedModelKey = modelKey
-            val q = prefs.vrmQuality.name
+            val q = prefs.vrmQuality.title
             val encodedAvatar = Uri.encode(targetModelUrl)
             val encodedName = Uri.encode(targetName)
             val pageUrl =
@@ -165,7 +256,6 @@ class VrmAvatarController(
                     "&thermal=${cap.thermalSeverity}&avatar=$encodedAvatar&avatarName=$encodedName"
             webView?.loadUrl(pageUrl)
         } else if (modelKey != lastLoadedModelKey) {
-            // Never reload the same VRM model unnecessarily
             lastLoadedModelKey = modelKey
             val safeUrl = JSONObject.quote(targetModelUrl)
             val safeName = JSONObject.quote(targetName)
@@ -173,6 +263,27 @@ class VrmAvatarController(
                 "window.yueViewer && window.yueViewer.loadAvatar($safeUrl, $safeName);",
                 null
             )
+        }
+    }
+
+    private fun handleRendererProcessCrash(reason: String) {
+        isViewerReady = false
+        isRendererCrashed = true
+        lastLoadedModelKey = ""
+        prefs.recordCrashReport("VrmWebView", reason)
+        lastTelemetrySummary = "Avatar Error: $reason"
+        mainHandler.post {
+            webView?.let { wv ->
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                try {
+                    wv.destroy()
+                } catch (_: Exception) {
+                }
+            }
+            webView = null
+            showEmptyFallback("3D Avatar paused ($reason).\nGemini Live voice & chat remain fully operational.")
+            onCrashStateChanged(true, reason)
+            onStatusUpdate(lastTelemetrySummary)
         }
     }
 
@@ -188,6 +299,7 @@ class VrmAvatarController(
             prefs.customVrmName = displayName.ifBlank { "custom_avatar.vrm" }
             prefs.useCustomVrm = true
             prefs.vrmEnabled = true
+            isRendererCrashed = false
             lastLoadedModelKey = ""
             ensureInitializedAndLoad()
             Result.success("Loaded ${prefs.customVrmName} (${bytes.size / 1024} KB)")
@@ -198,6 +310,8 @@ class VrmAvatarController(
 
     fun switchToDefaultModel() {
         prefs.useCustomVrm = false
+        isRendererCrashed = false
+        lastLoadedModelKey = ""
         if (prefs.vrmEnabled) {
             ensureInitializedAndLoad()
         }
@@ -206,20 +320,70 @@ class VrmAvatarController(
     fun applyQuality(quality: VrmQuality) {
         prefs.vrmQuality = quality
         webView?.evaluateJavascript(
-            "window.yueViewer && window.yueViewer.applyQuality('${quality.name}');",
+            "window.yueViewer && window.yueViewer.applyQuality('${quality.title}');",
             null
         )
     }
 
-    fun setMouthLevel(level: Float, isSpeaking: Boolean) {
-        if (!prefs.vrmEnabled || !isViewerReady || isPaused || webView == null) return
-        pendingMouthLevel = if (isSpeaking) level else 0f
-        if (dispatchPending.compareAndSet(false, true)) {
+    fun setSessionState(state: VoiceSessionState) {
+        lastSessionState = state
+        if (!prefs.vrmEnabled || !isViewerReady || isRendererCrashed || webView == null) return
+        webView?.evaluateJavascript(
+            "window.yueViewer && window.yueViewer.setSessionState('${state.name}');",
+            null
+        )
+    }
+
+    fun setEmotion(emotion: YueEmotion) {
+        lastEmotion = emotion
+        if (!prefs.vrmEnabled || !isViewerReady || isRendererCrashed || webView == null) return
+        webView?.evaluateJavascript(
+            "window.yueViewer && window.yueViewer.setEmotion('${emotion.wireName}');",
+            null
+        )
+    }
+
+    fun playMotionClip(clipId: String, lockManual: Boolean = true) {
+        if (!prefs.vrmEnabled || !isViewerReady || isRendererCrashed || webView == null) return
+        val safeClip = JSONObject.quote(clipId)
+        webView?.evaluateJavascript(
+            "window.yueViewer && window.yueViewer.playMotionClip($safeClip, $lockManual);",
+            null
+        )
+    }
+
+    fun triggerGesture(gesture: String) {
+        if (!prefs.vrmEnabled || !isViewerReady || isRendererCrashed || webView == null) return
+        val safe = JSONObject.quote(gesture)
+        webView?.evaluateJavascript(
+            "window.yueViewer && window.yueViewer.triggerGesture($safe);",
+            null
+        )
+    }
+
+    fun setCameraMode(mode: String) {
+        if (!prefs.vrmEnabled || !isViewerReady || isRendererCrashed || webView == null) return
+        val safe = JSONObject.quote(mode)
+        webView?.evaluateJavascript(
+            "window.yueViewer && window.yueViewer.setCameraMode($safe);",
+            null
+        )
+    }
+
+    fun setLipSyncFrame(frame: LipSyncFrame) {
+        if (!prefs.vrmEnabled || !isViewerReady || isPaused || isRendererCrashed || webView == null) return
+        pendingLipSyncFrame = frame
+        if (lipSyncPending.compareAndSet(false, true)) {
             mainHandler.post {
-                dispatchPending.set(false)
-                val formatted = String.format(Locale.US, "%.4f", pendingMouthLevel)
+                lipSyncPending.set(false)
+                val f = pendingLipSyncFrame
+                val json = String.format(
+                    Locale.US,
+                    """{"isSpeaking":%b,"rms":%.3f,"aa":%.3f,"ih":%.3f,"ou":%.3f,"ee":%.3f,"oh":%.3f,"jaw":%.3f}""",
+                    f.isSpeaking, f.rms, f.aa, f.ih, f.ou, f.ee, f.oh, f.jaw
+                )
                 webView?.evaluateJavascript(
-                    "window.yueViewer && window.yueViewer.setMouthLevel($formatted);",
+                    "window.yueViewer && window.yueViewer.setLipSyncData($json);",
                     null
                 )
             }
@@ -235,7 +399,7 @@ class VrmAvatarController(
     }
 
     fun pushSystemPressure() {
-        if (!prefs.vrmEnabled || !isViewerReady) return
+        if (!prefs.vrmEnabled || !isViewerReady || isRendererCrashed) return
         val cap = DeviceCapability.inspect(context, maxWebGlTextureSize, gpuRendererName)
         webView?.evaluateJavascript(
             "window.yueViewer && window.yueViewer.setSystemPressure(${cap.thermalSeverity}, ${cap.isLowMemory});",
@@ -243,7 +407,7 @@ class VrmAvatarController(
         )
     }
 
-    fun dispose() {
+    fun dispose(keepContainerGone: Boolean = true) {
         isViewerReady = false
         lastLoadedModelKey = ""
         webView?.let { wv ->
@@ -251,23 +415,25 @@ class VrmAvatarController(
                 wv.evaluateJavascript("window.yueViewer && window.yueViewer.setPaused(true);", null)
             } catch (_: Exception) {
             }
-            container.removeView(wv)
+            (wv.parent as? ViewGroup)?.removeView(wv)
             wv.stopLoading()
             wv.loadUrl("about:blank")
             wv.destroy()
         }
         webView = null
         hideEmptyFallback()
-        container.visibility = View.GONE
-        lastTelemetrySummary = "3D VRM Disabled (Using Rox Orb)"
+        if (keepContainerGone) {
+            activeContainer.visibility = View.GONE
+        }
+        lastTelemetrySummary = if (prefs.vrmEnabled) "3D VRM Standby" else "3D VRM Disabled (Using Yue Orb)"
         onStatusUpdate(lastTelemetrySummary)
     }
 
     private fun showEmptyFallback(message: String) {
         webView?.visibility = View.GONE
-        container.visibility = View.VISIBLE
+        activeContainer.visibility = View.VISIBLE
         val tv = emptyStateView ?: TextView(context).apply {
-            setTextColor(android.graphics.Color.parseColor("#99C4B4"))
+            setTextColor(android.graphics.Color.parseColor("#C4A5FF"))
             textSize = 13f
             gravity = Gravity.CENTER
             setPadding(48, 24, 48, 24)
@@ -277,7 +443,7 @@ class VrmAvatarController(
                 Gravity.CENTER
             )
             emptyStateView = this
-            container.addView(this)
+            activeContainer.addView(this)
         }
         tv.text = message
         tv.visibility = View.VISIBLE
@@ -300,38 +466,76 @@ class VrmAvatarController(
         @JavascriptInterface
         fun onAvatarReady(name: String, @Suppress("UNUSED_PARAMETER") url: String) {
             isViewerReady = true
-            lastTelemetrySummary = "VRM Ready: $name (${prefs.vrmQuality.title})"
-            mainHandler.post { hideEmptyFallback() }
+            isRendererCrashed = false
+            lastTelemetrySummary = "VRM Ready: $name (${prefs.vrmQuality.displayLabel})"
+            mainHandler.post {
+                hideEmptyFallback()
+                onCrashStateChanged(false, null)
+                setSessionState(lastSessionState)
+                setEmotion(lastEmotion)
+            }
             onStatusUpdate(lastTelemetrySummary)
         }
 
         @JavascriptInterface
         fun onAvatarError(message: String) {
             isViewerReady = false
+            isRendererCrashed = true
             prefs.recordCrashReport("VrmRenderer", message)
             lastTelemetrySummary = "VRM Error: $message"
             mainHandler.post {
                 showEmptyFallback("3D VRM unavailable ($message).\nVoice & Assistant still work normally.")
+                onCrashStateChanged(true, message)
             }
             onStatusUpdate(lastTelemetrySummary)
         }
 
         @JavascriptInterface
-        fun onGpuCapabilities(maxTex: Int, renderer: String) {
+        fun onWebGlCapabilities(maxTex: Int, renderer: String) {
             maxWebGlTextureSize = maxTex
             gpuRendererName = renderer
         }
 
         @JavascriptInterface
-        fun onTelemetry(json: String) {
+        fun onGpuCapabilities(maxTex: Int, renderer: String) {
+            onWebGlCapabilities(maxTex, renderer)
+        }
+
+        @JavascriptInterface
+        fun onRendererTelemetry(json: String) {
             try {
                 val obj = JSONObject(json)
-                val fps = obj.optInt("fps", 0)
-                val tier = obj.optString("activeTier", prefs.vrmQuality.title)
+                val fps = obj.optInt("liveFps", obj.optInt("fps", 0))
+                val tier = obj.optString("activeProfileLabel", obj.optString("activeTier", prefs.vrmQuality.displayLabel))
                 val draws = obj.optInt("drawCalls", 0)
-                lastTelemetrySummary = "VRM $tier • ${fps} FPS • Draws: $draws"
+                val tris = obj.optInt("triangles", 0)
+                val clip = obj.optString("activeClip", "idle_breathing")
+                val emo = obj.optString("emotion", "calm")
+                val name = obj.optString("avatarName", "Yue Default")
+                latestTelemetry = VrmTelemetrySnapshot(
+                    activeProfile = tier,
+                    liveFps = fps,
+                    drawCalls = draws,
+                    triangles = tris,
+                    activeClip = clip,
+                    emotion = emo,
+                    avatarName = name
+                )
+                lastTelemetrySummary = "VRM $tier • ${fps} FPS • Draws: $draws • $clip"
+                mainHandler.post { onStatusUpdate(lastTelemetrySummary) }
             } catch (_: Exception) {
             }
+        }
+
+        @JavascriptInterface
+        fun onTelemetry(json: String) {
+            onRendererTelemetry(json)
+        }
+
+        @JavascriptInterface
+        fun onBenchmarkComplete(json: String) {
+            lastTelemetrySummary = "VRM Benchmark: $json"
+            onStatusUpdate(lastTelemetrySummary)
         }
 
         @JavascriptInterface

@@ -3,91 +3,17 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 
-const TIER_ORDER = ['ULTRALOW', 'LOW', 'MEDIUM', 'HIGH'];
-
-const TIER_PROFILES = {
-  ULTRALOW: {
-    name: 'ULTRALOW',
-    targetFps: 30,
-    resolutionScale: 0.52,
-    maxDpr: 1.0,
-    enableOutlines: false,
-    enableShadows: false,
-    shadowMapSize: 0,
-    enableNormalMaps: false,
-    lighting: 'simple',
-    toneMapping: 'none',
-    springStepHz: 24,
-    maxTextureCap: 512,
-    mipmaps: false,
-    precision: 'mediump',
-  },
-  LOW: {
-    name: 'LOW',
-    targetFps: 30,
-    resolutionScale: 0.62,
-    maxDpr: 1.05,
-    enableOutlines: false,
-    enableShadows: false,
-    shadowMapSize: 0,
-    enableNormalMaps: false,
-    lighting: 'simple',
-    toneMapping: 'none',
-    springStepHz: 30,
-    maxTextureCap: 512,
-    mipmaps: false,
-    precision: 'mediump',
-  },
-  MEDIUM: {
-    name: 'MEDIUM',
-    targetFps: 45,
-    resolutionScale: 0.80,
-    maxDpr: 1.35,
-    enableOutlines: false,
-    enableShadows: false,
-    shadowMapSize: 0,
-    enableNormalMaps: true,
-    lighting: 'balanced',
-    toneMapping: 'none',
-    springStepHz: 45,
-    maxTextureCap: 1024,
-    mipmaps: true,
-    precision: 'mediump',
-  },
-  HIGH: {
-    name: 'HIGH',
-    targetFps: 60,
-    resolutionScale: 0.95,
-    maxDpr: 1.75,
-    enableOutlines: true,
-    enableShadows: true,
-    shadowMapSize: 512,
-    enableNormalMaps: true,
-    lighting: 'high',
-    toneMapping: 'aces',
-    springStepHz: 60,
-    maxTextureCap: 2048,
-    mipmaps: true,
-    precision: 'highp',
-  },
-};
-
-function normalizeMode(name) {
-  const key = String(name || 'AUTOMATIC').toUpperCase();
-  if (key === 'AUTOMATIC' || key === 'HIGH' || key === 'MEDIUM' || key === 'LOW') {
-    return key;
-  }
-  return 'AUTOMATIC';
-}
-
-function normalizeDeviceTier(name) {
-  const key = String(name || 'MEDIUM').toUpperCase();
-  if (key === 'HIGH' || key === 'MEDIUM' || key === 'LOW') return key;
-  return 'MEDIUM';
-}
+import {
+  AdaptiveQualityController,
+  normalizeDeviceTier,
+  normalizeMode,
+} from './qualityController.js';
+import { LipSyncEngine } from './lipSyncEngine.js';
+import { ExpressionController } from './expressionController.js';
+import { MotionSystem } from './motionSystem.js';
 
 const params = new URLSearchParams(window.location.search);
-const initialMode = normalizeMode(params.get('quality') || 'AUTOMATIC');
+const initialMode = normalizeMode(params.get('quality') || 'AUTO');
 const initialDeviceTier = normalizeDeviceTier(params.get('deviceTier') || 'MEDIUM');
 const initialLowMem = params.get('lowMem') === '1';
 const initialThermal = Math.max(0, Number(params.get('thermal') || 0));
@@ -111,230 +37,20 @@ let currentVrm = null;
 let isLoadingVrm = false;
 let webGlMaxTex = 2048;
 
-let targetMouth = 0;
-let smoothMouth = 0;
-let loudest = 0.08;
-let speakingState = false;
-let blinkTimer = 2.4;
-let blinkProgress = -1;
-let idleTime = 0;
+let sessionState = 'IDLE';
+let cameraMode = 'upper';
 let springAccumDt = 0;
-let defaultCamPos = new THREE.Vector3(0, 1.35, 1.9);
-let defaultTarget = new THREE.Vector3(0, 1.25, 0);
-
-let isLifecyclePaused = false;
-let isAvatarVisible = true;
-let isContextLost = false;
 let lastLoopTs = 0;
 let lastRenderedTs = 0;
 let nextFrameDueTs = 0;
 
-class AdaptiveQualityController {
-  constructor(mode, deviceTier, lowMem, thermal) {
-    this.selectedMode = mode;
-    this.deviceTier = deviceTier;
-    this.lowMemPressure = lowMem;
-    this.thermalSeverity = thermal;
-    this.adaptationReason = 'Steady';
+let defaultCamPos = new THREE.Vector3(0, 1.36, 1.82);
+let defaultTarget = new THREE.Vector3(0, 1.24, 0);
+let headRefY = 1.4;
 
-    this.activeTier = this.computeInitialTier(mode, deviceTier, lowMem, thermal);
-
-    this.frameIntervalsMs = [];
-    this.frameWorkMs = [];
-    this.windowFrames = 0;
-    this.windowStartTs = performance.now();
-    this.badWindows = 0;
-    this.goodWindows = 0;
-    this.downgradeCooldownUntil = 0;
-
-    this.liveFps = 0;
-    this.avgFps = 0;
-    this.onePercentLowFps = 0;
-    this.avgFrameMs = 0;
-    this.avgWorkMs = 0;
-    this.lastAnimMs = 0;
-    this.lastRenderMs = 0;
-  }
-
-  getDeviceCeilingIndex() {
-    if (this.lowMemPressure || this.thermalSeverity >= 4) return TIER_ORDER.indexOf('LOW');
-    if (this.thermalSeverity >= 3) return TIER_ORDER.indexOf('MEDIUM');
-    if (this.deviceTier === 'LOW') return TIER_ORDER.indexOf('MEDIUM');
-    return TIER_ORDER.indexOf('HIGH');
-  }
-
-  getModeCeilingIndex() {
-    if (this.selectedMode === 'AUTOMATIC') {
-      if (this.deviceTier === 'LOW') return TIER_ORDER.indexOf('LOW');
-      if (this.deviceTier === 'MEDIUM') return TIER_ORDER.indexOf('MEDIUM');
-      return TIER_ORDER.indexOf('HIGH');
-    }
-    const modeIdx = TIER_ORDER.indexOf(this.selectedMode);
-    if (this.selectedMode === 'HIGH' && (this.lowMemPressure || this.thermalSeverity >= 3)) {
-      return TIER_ORDER.indexOf('MEDIUM');
-    }
-    return Math.max(1, modeIdx);
-  }
-
-  computeInitialTier(mode, deviceTier, lowMem, thermal) {
-    if (lowMem || thermal >= 3) return 'LOW';
-    if (mode === 'AUTOMATIC') {
-      if (deviceTier === 'HIGH') return 'MEDIUM';
-      if (deviceTier === 'MEDIUM') return 'MEDIUM';
-      return 'LOW';
-    }
-    if (mode === 'HIGH' && deviceTier === 'LOW') return 'MEDIUM';
-    return TIER_PROFILES[mode] ? mode : 'MEDIUM';
-  }
-
-  getActiveProfile() {
-    return TIER_PROFILES[this.activeTier] || TIER_PROFILES.LOW;
-  }
-
-  setMode(nextMode) {
-    this.selectedMode = normalizeMode(nextMode);
-    this.badWindows = 0;
-    this.goodWindows = 0;
-    this.downgradeCooldownUntil = 0;
-    this.activeTier = this.computeInitialTier(
-      this.selectedMode,
-      this.deviceTier,
-      this.lowMemPressure,
-      this.thermalSeverity
-    );
-    this.adaptationReason = 'User preference';
-    this.frameIntervalsMs.length = 0;
-    this.frameWorkMs.length = 0;
-    this.windowFrames = 0;
-    this.windowStartTs = performance.now();
-  }
-
-  updateSystemPressure(thermalSeverity, lowMem) {
-    const prevThermal = this.thermalSeverity;
-    const prevLowMem = this.lowMemPressure;
-    this.thermalSeverity = Math.max(0, Number(thermalSeverity) || 0);
-    this.lowMemPressure = Boolean(lowMem);
-
-    let changed = false;
-    if ((this.lowMemPressure && !prevLowMem) || (this.thermalSeverity >= 3 && prevThermal < 3)) {
-      const curIdx = TIER_ORDER.indexOf(this.activeTier);
-      if (curIdx > 0) {
-        this.activeTier = TIER_ORDER[curIdx - 1];
-        this.downgradeCooldownUntil = performance.now() + 9000;
-        this.badWindows = 0;
-        this.goodWindows = 0;
-        this.adaptationReason = this.lowMemPressure ? 'RAM pressure guard' : 'Thermal protection';
-        changed = true;
-      }
-    }
-    return changed;
-  }
-
-  recordFrame(intervalMs, animMs, renderMs, now) {
-    this.lastAnimMs = animMs;
-    this.lastRenderMs = renderMs;
-    const clampedInterval = Math.min(250, Math.max(1, intervalMs));
-    const totalWork = animMs + renderMs;
-
-    this.frameIntervalsMs.push(clampedInterval);
-    if (this.frameIntervalsMs.length > 90) this.frameIntervalsMs.shift();
-
-    this.frameWorkMs.push(totalWork);
-    if (this.frameWorkMs.length > 90) this.frameWorkMs.shift();
-
-    this.windowFrames += 1;
-    const windowElapsed = now - this.windowStartTs;
-    if (windowElapsed < 1000) return false;
-
-    this.liveFps = Math.round((this.windowFrames * 1000) / windowElapsed);
-    this.windowFrames = 0;
-    this.windowStartTs = now;
-
-    if (this.frameIntervalsMs.length > 0) {
-      const sumInt = this.frameIntervalsMs.reduce((a, b) => a + b, 0);
-      this.avgFrameMs = sumInt / this.frameIntervalsMs.length;
-      this.avgFps = Math.round(1000 / Math.max(1, this.avgFrameMs));
-
-      const sorted = [...this.frameIntervalsMs].sort((a, b) => a - b);
-      const p99Idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99));
-      const p99Ms = sorted[p99Idx] || this.avgFrameMs;
-      this.onePercentLowFps = Math.round(1000 / Math.max(1, p99Ms));
-    }
-
-    if (this.frameWorkMs.length > 0) {
-      this.avgWorkMs =
-        this.frameWorkMs.reduce((a, b) => a + b, 0) / this.frameWorkMs.length;
-    }
-
-    return this.evaluateAdaptation(now);
-  }
-
-  evaluateAdaptation(now) {
-    const profile = this.getActiveProfile();
-    const curIdx = TIER_ORDER.indexOf(this.activeTier);
-    const ceilingIdx = Math.min(this.getModeCeilingIndex(), this.getDeviceCeilingIndex());
-    const targetBudgetMs = 1000 / profile.targetFps;
-
-    const frameSlow =
-      this.liveFps < profile.targetFps * 0.72 ||
-      this.onePercentLowFps < profile.targetFps * 0.48 ||
-      this.avgWorkMs > targetBudgetMs * 0.9;
-
-    const pressureHigh = this.thermalSeverity >= 3 || this.lowMemPressure;
-
-    if (curIdx > ceilingIdx) {
-      this.activeTier = TIER_ORDER[curIdx - 1];
-      this.downgradeCooldownUntil = now + 7000;
-      this.badWindows = 0;
-      this.goodWindows = 0;
-      this.adaptationReason = 'Device cap guard';
-      return true;
-    }
-
-    if ((frameSlow || pressureHigh) && curIdx > 0) {
-      this.badWindows += 1;
-      this.goodWindows = 0;
-      if (this.badWindows >= 3 || this.thermalSeverity >= 4) {
-        this.activeTier = TIER_ORDER[curIdx - 1];
-        this.badWindows = 0;
-        this.downgradeCooldownUntil = now + 7000;
-        this.adaptationReason = pressureHigh ? 'Thermal/RAM guard' : 'Frame-time guard';
-        return true;
-      }
-      return false;
-    }
-
-    this.badWindows = 0;
-
-    if (
-      curIdx < ceilingIdx &&
-      this.thermalSeverity < 2 &&
-      !this.lowMemPressure &&
-      now >= this.downgradeCooldownUntil
-    ) {
-      const nextProfile = TIER_PROFILES[TIER_ORDER[curIdx + 1]];
-      const nextBudgetMs = 1000 / nextProfile.targetFps;
-      const hasHeadroom =
-        this.liveFps >= profile.targetFps * 0.92 &&
-        this.onePercentLowFps >= profile.targetFps * 0.75 &&
-        this.avgWorkMs < nextBudgetMs * 0.55;
-
-      if (hasHeadroom) {
-        this.goodWindows += 1;
-        if (this.goodWindows >= 8) {
-          this.activeTier = nextProfile.name;
-          this.goodWindows = 0;
-          this.adaptationReason = 'Adaptive headroom';
-          return true;
-        }
-      } else {
-        this.goodWindows = Math.max(0, this.goodWindows - 1);
-      }
-    }
-
-    return false;
-  }
-}
+let isLifecyclePaused = false;
+let isAvatarVisible = true;
+let isContextLost = false;
 
 const qualityController = new AdaptiveQualityController(
   initialMode,
@@ -342,8 +58,10 @@ const qualityController = new AdaptiveQualityController(
   initialLowMem,
   initialThermal
 );
+const lipSync = new LipSyncEngine();
+const expressionCtrl = new ExpressionController();
+const motionSystem = new MotionSystem();
 
-// 8-second real benchmark state
 const benchmark = {
   active: false,
   startTs: 0,
@@ -357,16 +75,16 @@ const benchmark = {
   savedTarget: null,
 };
 
-function createBackdropTexture() {
+function createYuePurpleBackdropTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = 2;
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const grad = ctx.createLinearGradient(0, 0, 0, 128);
-    grad.addColorStop(0.0, '#28243d');
-    grad.addColorStop(0.65, '#141320');
-    grad.addColorStop(1.0, '#0c0b12');
+    grad.addColorStop(0.0, '#251044');
+    grad.addColorStop(0.55, '#100B20');
+    grad.addColorStop(1.0, '#080611');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 2, 128);
   }
@@ -386,9 +104,9 @@ function createContactShadowMesh() {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const grad = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
-    grad.addColorStop(0.0, 'rgba(0, 0, 0, 0.42)');
-    grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.16)');
-    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+    grad.addColorStop(0.0, 'rgba(18, 8, 36, 0.56)');
+    grad.addColorStop(0.55, 'rgba(18, 8, 36, 0.22)');
+    grad.addColorStop(1.0, 'rgba(8, 6, 17, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }
@@ -425,7 +143,7 @@ function getInitialLoadTextureCap() {
 
 function initSceneAndRenderer() {
   scene = new THREE.Scene();
-  scene.background = createBackdropTexture();
+  scene.background = createYuePurpleBackdropTexture();
 
   camera = new THREE.PerspectiveCamera(
     30,
@@ -443,11 +161,11 @@ function initSceneAndRenderer() {
     powerPreference: initialDeviceTier === 'LOW' ? 'low-power' : 'default',
     stencil: false,
     depth: true,
-    precision: 'highp',
+    precision: profile.precision || 'mediump',
     preserveDrawingBuffer: false,
   });
 
-  renderer.setClearColor(0x141320, 1);
+  renderer.setClearColor(0x080611, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setPixelRatio(getEffectivePixelRatio(profile));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -480,6 +198,7 @@ function initSceneAndRenderer() {
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     const gpuName = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'Android WebGL';
     window.AndroidBridge?.onWebGlCapabilities?.(webGlMaxTex, String(gpuName || 'WebGL'));
+    window.AndroidBridge?.onGpuCapabilities?.(webGlMaxTex, String(gpuName || 'WebGL'));
   } catch {
     // Optional GPU info query
   }
@@ -493,15 +212,15 @@ function initSceneAndRenderer() {
   controls.target.copy(defaultTarget);
   controls.update();
 
-  hemiLight = new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.35);
+  hemiLight = new THREE.HemisphereLight(0xf5f0ff, 0x251044, 1.38);
   scene.add(hemiLight);
 
   keyLight = new THREE.DirectionalLight(0xffffff, 1.75);
   keyLight.position.set(1.1, 1.8, 1.4);
   scene.add(keyLight);
 
-  rimLight = new THREE.DirectionalLight(0xc4b5fd, 0.7);
-  rimLight.position.set(-1.2, 1.4, -1.3);
+  rimLight = new THREE.DirectionalLight(0xc4a5ff, 0.88);
+  rimLight.position.set(-1.3, 1.5, -1.4);
   scene.add(rimLight);
 
   contactShadowMesh = createContactShadowMesh();
@@ -564,17 +283,17 @@ function applyTierSettingsToSceneAndAvatar() {
 
   if (profile.lighting === 'high') {
     hemiLight.intensity = 1.35;
-    keyLight.intensity = 1.85;
+    keyLight.intensity = 1.82;
     rimLight.visible = true;
-    rimLight.intensity = 0.80;
+    rimLight.intensity = 0.90;
   } else if (profile.lighting === 'balanced') {
-    hemiLight.intensity = 1.4;
+    hemiLight.intensity = 1.40;
     keyLight.intensity = 1.72;
     rimLight.visible = true;
-    rimLight.intensity = 0.42;
+    rimLight.intensity = 0.55;
   } else {
-    hemiLight.intensity = 1.5;
-    keyLight.intensity = 1.6;
+    hemiLight.intensity = 1.48;
+    keyLight.intensity = 1.62;
     rimLight.visible = false;
   }
 
@@ -585,8 +304,6 @@ function applyTierSettingsToSceneAndAvatar() {
   if (currentVrm) {
     currentVrm.scene.traverse((obj) => {
       if (!obj.isMesh) return;
-
-      // Pure outline-only mesh vs multi-material mesh [MainMaterial, OutlineMaterial]
       if (obj.userData.isPureOutlineMesh) {
         obj.visible = Boolean(profile.enableOutlines);
         obj.castShadow = false;
@@ -600,11 +317,7 @@ function applyTierSettingsToSceneAndAvatar() {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
         if (!mat) continue;
-        if (mat.isOutline === true) {
-          mat.visible = Boolean(profile.enableOutlines);
-        } else {
-          mat.visible = true;
-        }
+        mat.visible = mat.isOutline === true ? Boolean(profile.enableOutlines) : true;
       }
     });
   }
@@ -623,9 +336,7 @@ function disposeVrmObject(vrm) {
         for (const m of mats) {
           for (const key of Object.keys(m)) {
             const val = m[key];
-            if (val && typeof val === 'object' && val.isTexture) {
-              val.dispose();
-            }
+            if (val && typeof val === 'object' && val.isTexture) val.dispose();
           }
           m.dispose();
         }
@@ -662,13 +373,11 @@ function optimizeTextureOnLoad(tex, maxDim, useMipmaps) {
       try {
         img.close();
       } catch {
-        // Ignore if image is not closeable ImageBitmap
       }
     }
     tex.image = canvas;
     tex.needsUpdate = true;
   } catch {
-    // Keep original texture if canvas rescale fails
   }
 }
 
@@ -681,15 +390,12 @@ function prepareAndOptimizeVrm(vrm) {
     try {
       vrm.meta.thumbnailImage.close();
     } catch {
-      // Ignore
     }
     vrm.meta.thumbnailImage = undefined;
   }
 
   vrm.scene.traverse((obj) => {
     if (!obj.isMesh) return;
-
-    // Prevent false frustum culling on dynamic skinned / morphed VRM meshes
     obj.frustumCulled = false;
 
     const isArr = Array.isArray(obj.material);
@@ -715,15 +421,29 @@ function prepareAndOptimizeVrm(vrm) {
   });
 }
 
-function frameAvatar(vrm) {
+function frameAvatar(vrm, mode = cameraMode) {
+  if (!vrm) return;
   vrm.humanoid?.update?.();
   vrm.scene.updateMatrixWorld(true);
   const head =
     vrm.humanoid?.getNormalizedBoneNode('head') || vrm.humanoid?.getRawBoneNode('head');
   const rawHeadY = head ? head.getWorldPosition(new THREE.Vector3()).y : 1.4;
-  const headY = Number.isFinite(rawHeadY) && rawHeadY > 0.35 ? Math.min(2.4, rawHeadY) : 1.4;
-  defaultCamPos.set(0, headY * 0.93, headY * 1.42);
-  defaultTarget.set(0, headY * 0.87, 0);
+  headRefY = Number.isFinite(rawHeadY) && rawHeadY > 0.35 ? Math.min(2.4, rawHeadY) : 1.4;
+  applyCameraFraming(mode);
+}
+
+function applyCameraFraming(mode = cameraMode) {
+  cameraMode = mode;
+  if (mode === 'full') {
+    defaultCamPos.set(0, headRefY * 0.56, headRefY * 2.25);
+    defaultTarget.set(0, headRefY * 0.52, 0);
+  } else if (mode === 'face') {
+    defaultCamPos.set(0, headRefY * 0.99, headRefY * 0.72);
+    defaultTarget.set(0, headRefY * 0.96, 0);
+  } else {
+    defaultCamPos.set(0, headRefY * 0.93, headRefY * 1.40);
+    defaultTarget.set(0, headRefY * 0.87, 0);
+  }
   camera.position.copy(defaultCamPos);
   if (controls) {
     controls.target.copy(defaultTarget);
@@ -757,20 +477,11 @@ async function loadVrm(url, displayName) {
       VRMUtils.combineSkeletons(gltf.scene);
       VRMUtils.combineMorphs(nextVrm);
     } catch {
-      // Safe fallback for custom rigs with unsupported vertex attributes
     }
 
     VRMUtils.rotateVRM0(nextVrm);
-
-    const arm = nextVrm.meta?.metaVersion === '0' ? -1.28 : 1.28;
-    const leftArm = nextVrm.humanoid.getNormalizedBoneNode('leftUpperArm');
-    const rightArm = nextVrm.humanoid.getNormalizedBoneNode('rightUpperArm');
-    if (leftArm) leftArm.rotation.z = -arm;
-    if (rightArm) rightArm.rotation.z = arm;
-
     prepareAndOptimizeVrm(nextVrm);
 
-    // Replace existing avatar only after replacement validates and optimizes cleanly
     const previousVrm = currentVrm;
     currentVrm = nextVrm;
     currentAvatarUrl = url;
@@ -780,8 +491,10 @@ async function loadVrm(url, displayName) {
     }
     scene.add(nextVrm.scene);
 
+    expressionCtrl.inspectVrm(nextVrm);
+    motionSystem.setSessionState(sessionState);
     applyTierSettingsToSceneAndAvatar();
-    frameAvatar(nextVrm);
+    frameAvatar(nextVrm, cameraMode);
 
     if (loadingEl) loadingEl.style.display = 'none';
     window.AndroidBridge?.onAvatarStatus?.('Ready');
@@ -807,51 +520,18 @@ async function loadVrm(url, displayName) {
 function updateAvatarFrame(vrm, dt, profile) {
   const animStart = performance.now();
 
-  loudest = Math.max(0.08, loudest * 0.994, targetMouth);
-  const benchMouth = benchmark.active ? (0.45 + 0.45 * Math.sin(idleTime * 11)) : 0;
-  const effectiveTarget = benchmark.active ? benchMouth : targetMouth;
-  const activeSpeak = benchmark.active ? true : speakingState;
-
-  const normalized = activeSpeak ? Math.min(1, effectiveTarget / loudest) : 0;
-  smoothMouth += (normalized - smoothMouth) * 0.45;
-
-  const em = vrm.expressionManager;
-  if (em) {
-    em.setValue('aa', smoothMouth);
-    em.setValue('ih', smoothMouth * 0.18);
-
-    blinkTimer -= dt;
-    if (blinkTimer <= 0 && blinkProgress < 0) {
-      blinkProgress = 0;
-    }
-    if (blinkProgress >= 0) {
-      blinkProgress += dt * 7.5;
-      const blinkVal = blinkProgress <= 1 ? blinkProgress : Math.max(0, 2 - blinkProgress);
-      em.setValue('blink', blinkVal);
-      if (blinkProgress >= 2) {
-        blinkProgress = -1;
-        blinkTimer = 2.6 + Math.random() * 2.8;
-        em.setValue('blink', 0);
-      }
-    }
+  let effectiveMouth = 0;
+  if (benchmark.active) {
+    const benchVal = 0.45 + 0.45 * Math.sin(performance.now() * 0.011);
+    lipSync.setMouthLevel(benchVal);
+    effectiveMouth = lipSync.update(vrm, dt, expressionCtrl.available);
+  } else {
+    effectiveMouth = lipSync.update(vrm, dt, expressionCtrl.available);
   }
 
-  const chest = vrm.humanoid?.getNormalizedBoneNode('chest');
-  if (chest) {
-    chest.rotation.x = Math.sin(idleTime * 1.6) * 0.015;
-  }
-  const head = vrm.humanoid?.getNormalizedBoneNode('head');
-  if (head) {
-    head.rotation.z = Math.sin(idleTime * 0.9) * 0.022;
-    head.rotation.y = Math.sin(idleTime * 0.55) * 0.03;
-    if (activeSpeak) {
-      head.rotation.x = Math.sin(idleTime * 4.5) * 0.02 * smoothMouth;
-    } else {
-      head.rotation.x = Math.sin(idleTime * 1.1) * 0.012;
-    }
-  }
+  expressionCtrl.update(vrm, dt, sessionState, camera);
+  motionSystem.update(vrm, dt, effectiveMouth, sessionState, profile.enableFineBones);
 
-  // Decoupled VRM sub-updates: keep eyes, expressions & lip-sync every frame, step hair physics cleanly
   vrm.humanoid.update();
   if (vrm.lookAt) vrm.lookAt.update(dt);
   if (vrm.expressionManager) vrm.expressionManager.update();
@@ -876,9 +556,8 @@ function updateAvatarFrame(vrm, dt, profile) {
 
 function finishBenchmark(now) {
   benchmark.active = false;
-  if (benchmark.savedCamPos && camera) {
-    camera.position.copy(benchmark.savedCamPos);
-  }
+  lipSync.setSpeaking(false);
+  if (benchmark.savedCamPos && camera) camera.position.copy(benchmark.savedCamPos);
   if (benchmark.savedTarget && controls) {
     controls.target.copy(benchmark.savedTarget);
     controls.update();
@@ -918,6 +597,7 @@ function emitTelemetrySnapshot(profile) {
   const payload = {
     selectedMode: qualityController.selectedMode,
     activeTier: qualityController.activeTier,
+    activeProfileLabel: profile.label || qualityController.activeTier,
     reason: qualityController.adaptationReason,
     liveFps: qualityController.liveFps,
     avgFps: qualityController.avgFps,
@@ -932,8 +612,12 @@ function emitTelemetrySnapshot(profile) {
     geometries: renderer?.info?.memory?.geometries || 0,
     textures: renderer?.info?.memory?.textures || 0,
     avatarName: currentAvatarName,
+    activeClip: motionSystem.currentClipId,
+    emotion: expressionCtrl.emotion,
   };
-  window.AndroidBridge?.onRendererTelemetry?.(JSON.stringify(payload));
+  const json = JSON.stringify(payload);
+  window.AndroidBridge?.onRendererTelemetry?.(json);
+  window.AndroidBridge?.onTelemetry?.(json);
 }
 
 function renderTick(now) {
@@ -943,7 +627,6 @@ function renderTick(now) {
   const profile = qualityController.getActiveProfile();
   const targetStepMs = 1000 / profile.targetFps;
 
-  // Phase-accumulated frame pacing eliminates 60Hz vsync 45->30 quantization
   if (nextFrameDueTs === 0) nextFrameDueTs = now;
   if (profile.targetFps < 60 && now < nextFrameDueTs - 2.2) {
     return;
@@ -953,7 +636,6 @@ function renderTick(now) {
   const rawDtMs = lastRenderedTs > 0 ? now - lastRenderedTs : targetStepMs;
   lastRenderedTs = now;
   const dt = Math.min(0.1, Math.max(0.001, rawDtMs / 1000));
-  idleTime += dt;
 
   if (benchmark.active && currentVrm) {
     const progress = (now - benchmark.startTs) / benchmark.durationMs;
@@ -965,7 +647,12 @@ function renderTick(now) {
 
   let animMs = 0;
   if (currentVrm) {
-    animMs = updateAvatarFrame(currentVrm, dt, profile);
+    try {
+      animMs = updateAvatarFrame(currentVrm, dt, profile);
+    } catch (err) {
+      window.AndroidBridge?.onAvatarError?.(err?.message || 'Animation loop error');
+      return;
+    }
   }
 
   const renderStart = performance.now();
@@ -1013,14 +700,44 @@ function syncRenderLoopState() {
 }
 
 const viewerApi = {
+  setSessionState(stateName) {
+    sessionState = String(stateName || 'IDLE').toUpperCase();
+    motionSystem.clearManualLock();
+    motionSystem.setSessionState(sessionState);
+    if (sessionState !== 'YUE_SPEAKING') {
+      lipSync.setSpeaking(false);
+    }
+  },
+  setEmotion(emotionName) {
+    expressionCtrl.setEmotion(emotionName);
+  },
+  setExpression(exprName) {
+    expressionCtrl.setExpression(exprName);
+  },
+  setLipSyncData(data) {
+    const parsed = typeof data === 'string' ? JSON.parse(data) : data;
+    lipSync.setLipSyncData(parsed);
+  },
   setMouthLevel(level) {
-    const val = Number(level) || 0;
-    targetMouth = val;
-    speakingState = val > 0.004;
+    lipSync.setMouthLevel(level);
   },
   setSpeaking(isSpeaking) {
-    speakingState = Boolean(isSpeaking);
-    if (!speakingState) targetMouth = 0;
+    lipSync.setSpeaking(isSpeaking);
+  },
+  playMotionClip(clipId, lockManual = false) {
+    return motionSystem.playClip(clipId, lockManual);
+  },
+  registerMotionClip(clipJson) {
+    return motionSystem.registry.registerClip(clipJson);
+  },
+  triggerGesture(gestureName) {
+    motionSystem.triggerGesture(gestureName);
+  },
+  setCameraMode(mode) {
+    applyCameraFraming(mode);
+  },
+  resetCamera() {
+    applyCameraFraming(cameraMode);
   },
   setPaused(paused) {
     isLifecyclePaused = Boolean(paused);
@@ -1035,12 +752,6 @@ const viewerApi = {
       applyTierSettingsToSceneAndAvatar();
       emitTelemetrySnapshot(qualityController.getActiveProfile());
     }
-  },
-  resetCamera() {
-    if (!camera || !controls) return;
-    camera.position.copy(defaultCamPos);
-    controls.target.copy(defaultTarget);
-    controls.update();
   },
   loadAvatar(url, displayName) {
     loadVrm(url, displayName);
@@ -1068,6 +779,7 @@ const viewerApi = {
     return {
       selectedMode: qualityController.selectedMode,
       activeTier: qualityController.activeTier,
+      activeProfileLabel: profile.label,
       fps: qualityController.liveFps,
       avgFps: qualityController.avgFps,
       onePercentLowFps: qualityController.onePercentLowFps,
@@ -1075,6 +787,9 @@ const viewerApi = {
       drawCalls: renderer?.info?.render?.calls || 0,
       triangles: renderer?.info?.render?.triangles || 0,
       avatarName: currentAvatarName,
+      activeClip: motionSystem.currentClipId,
+      emotion: expressionCtrl.emotion,
+      availableClips: motionSystem.registry.listIds(),
     };
   },
 };

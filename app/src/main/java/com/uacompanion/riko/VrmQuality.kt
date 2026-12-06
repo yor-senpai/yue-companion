@@ -2,6 +2,7 @@ package com.uacompanion.riko
 
 enum class VrmQuality(
     val title: String,
+    val displayLabel: String,
     val resolutionScale: Float,
     val maxFps: Int,
     val shadowLabel: String,
@@ -9,7 +10,8 @@ enum class VrmQuality(
     val summary: String
 ) {
     AUTOMATIC(
-        title = "AUTOMATIC",
+        title = "AUTO",
+        displayLabel = "Auto",
         resolutionScale = 0.80f,
         maxFps = 60,
         shadowLabel = "Adaptive",
@@ -18,32 +20,41 @@ enum class VrmQuality(
     ),
     HIGH(
         title = "HIGH",
+        displayLabel = "High",
         resolutionScale = 0.95f,
         maxFps = 60,
         shadowLabel = "Core Mesh Shadows",
         textureLabel = "High (<=2048px)",
-        summary = "Target 60 FPS, higher resolution, 3-point lighting & MToon outlines. Auto-protects under overload."
+        summary = "Enhanced animation quality, 60 FPS target, 3-point lighting & MToon outlines. Auto-protects under overload."
     ),
     MEDIUM(
-        title = "MEDIUM",
+        title = "BALANCED",
+        displayLabel = "Balanced",
         resolutionScale = 0.80f,
         maxFps = 45,
         shadowLabel = "Contact Shadow",
-        textureLabel = "Medium (<=1024px)",
-        summary = "Target 45 FPS, balanced resolution, full facial expressions & smooth lip-sync."
+        textureLabel = "Balanced (<=1024px)",
+        summary = "Normal expressions and animations, 45 FPS target & smooth lip-sync."
     ),
     LOW(
         title = "LOW",
+        displayLabel = "Low",
         resolutionScale = 0.60f,
         maxFps = 30,
         shadowLabel = "Contact Shadow",
         textureLabel = "Low (<=512px)",
-        summary = "Target 30 FPS, lightweight lighting, throttled spring-bones & lower VRAM for 2GB RAM phones."
+        summary = "Lightweight avatar rendering, 30 FPS target, throttled spring-bones & low VRAM for entry Android devices."
     );
 
     companion object {
         fun fromName(name: String?): VrmQuality {
-            return entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: AUTOMATIC
+            return when (name?.trim()?.uppercase()) {
+                "AUTO", "AUTOMATIC" -> AUTOMATIC
+                "HIGH" -> HIGH
+                "BALANCED", "MEDIUM" -> MEDIUM
+                "LOW" -> LOW
+                else -> AUTOMATIC
+            }
         }
     }
 }
