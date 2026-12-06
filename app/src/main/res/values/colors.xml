@@ -11,9 +11,6 @@
     <color name="surface_card_selected">#478B5CF6</color>
     <color name="bg_pill_translucent">#14FFFFFF</color>
 
-    <!-- Official Brand Icon Background -->
-    <color name="ic_launcher_background">#120A24</color>
-
     <!-- Official Yue Purple Accents -->
     <color name="accent_violet">#8B5CF6</color>
     <color name="accent_electric">#A855F7</color>
