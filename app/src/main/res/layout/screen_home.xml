@@ -262,6 +262,12 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
 
+            <!-- Dedicated Three.js GLSL Volumetric Purple Nebula Orb -->
+            <FrameLayout
+                android:id="@+id/orbWebSlot"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
             <!-- Shared Isolated VRM Slot on Home (active only when user switches Home to 3D VRM) -->
             <FrameLayout
                 android:id="@+id/vrmHomeSlot"

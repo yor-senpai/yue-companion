@@ -325,6 +325,7 @@ function applyTierSettingsToSceneAndAvatar() {
 
 function disposeVrmObject(vrm) {
   if (!vrm) return;
+  expressionCtrl.releaseLookAtTarget(vrm);
   scene.remove(vrm.scene);
   try {
     VRMUtils.deepDispose(vrm.scene);
@@ -427,7 +428,10 @@ function frameAvatar(vrm, mode = cameraMode) {
   vrm.scene.updateMatrixWorld(true);
   const head =
     vrm.humanoid?.getNormalizedBoneNode('head') || vrm.humanoid?.getRawBoneNode('head');
-  const rawHeadY = head ? head.getWorldPosition(new THREE.Vector3()).y : 1.4;
+  const rawHeadY =
+    head && typeof head.getWorldPosition === 'function'
+      ? head.getWorldPosition(new THREE.Vector3()).y
+      : 1.4;
   headRefY = Number.isFinite(rawHeadY) && rawHeadY > 0.35 ? Math.min(2.4, rawHeadY) : 1.4;
   applyCameraFraming(mode);
 }
@@ -490,11 +494,14 @@ async function loadVrm(url, displayName) {
       disposeVrmObject(previousVrm);
     }
     scene.add(nextVrm.scene);
+    nextVrm.scene.updateMatrixWorld(true);
 
     expressionCtrl.inspectVrm(nextVrm);
+    expressionCtrl.ensureLookAtTarget(nextVrm, camera, scene);
     motionSystem.setSessionState(sessionState);
     applyTierSettingsToSceneAndAvatar();
     frameAvatar(nextVrm, cameraMode);
+    expressionCtrl.ensureLookAtTarget(nextVrm, camera, scene);
 
     if (loadingEl) loadingEl.style.display = 'none';
     window.AndroidBridge?.onAvatarStatus?.('Ready');
@@ -533,7 +540,12 @@ function updateAvatarFrame(vrm, dt, profile) {
   motionSystem.update(vrm, dt, effectiveMouth, sessionState, profile.enableFineBones);
 
   vrm.humanoid.update();
-  if (vrm.lookAt) vrm.lookAt.update(dt);
+  if (vrm.lookAt) {
+    expressionCtrl.ensureLookAtTarget(vrm, camera, scene);
+    if (!vrm.lookAt.target || typeof vrm.lookAt.target.getWorldPosition === 'function') {
+      vrm.lookAt.update(dt);
+    }
+  }
   if (vrm.expressionManager) vrm.expressionManager.update();
   if (vrm.nodeConstraintManager) vrm.nodeConstraintManager.update();
 

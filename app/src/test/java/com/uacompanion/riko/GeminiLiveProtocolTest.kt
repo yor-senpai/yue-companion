@@ -500,4 +500,66 @@ class GeminiLiveProtocolTest {
         assertEquals(YueThemePreset.OBSIDIAN, YueThemePreset.fromKey("OBSIDIAN"))
         assertEquals(YueThemePreset.DUSK, YueThemePreset.fromKey("dusk"))
     }
+
+    @Test
+    fun v1VoiceRestoration_andFeminineHinglishRules_areEnforced() {
+        assertEquals("Aoede", Prefs.DEFAULT_VOICE)
+        assertEquals("Aoede", Prefs.SUPPORTED_VOICES.first())
+        assertEquals("models/gemini-2.5-flash-native-audio-preview-12-2025", Prefs.DEFAULT_MODEL)
+
+        val prompt = Prefs.DEFAULT_SYSTEM_PROMPT
+        assertTrue(prompt.contains("Your name is Yue"))
+        assertTrue(prompt.contains("Never introduce yourself as UA or Riko"))
+        assertTrue(prompt.contains("Main kar sakti hoon"))
+        assertTrue(prompt.contains("Roman-script Hinglish"))
+        assertTrue(prompt.contains("NEVER Devanagari"))
+    }
+
+    @Test
+    fun musicPlaybackEvaluator_preventsYueVoiceFalsePositives() {
+        // Yue's own voice active on AudioManager must NEVER falsely verify external music
+        assertFalse(
+            MusicIntentHelper.evaluateExternalPlayback(
+                controllerPackage = null,
+                ownPackage = "com.uacompanion.riko",
+                playbackState = null,
+                isAudioManagerMusicActive = true,
+                isYueVoiceOutputActive = true,
+                hasAccPauseUi = true
+            )
+        )
+        // Own package MediaController must be ignored
+        assertFalse(
+            MusicIntentHelper.evaluateExternalPlayback(
+                controllerPackage = "com.uacompanion.riko",
+                ownPackage = "com.uacompanion.riko",
+                playbackState = android.media.session.PlaybackState.STATE_PLAYING,
+                isAudioManagerMusicActive = true,
+                isYueVoiceOutputActive = false,
+                hasAccPauseUi = false
+            )
+        )
+        // External Spotify controller STATE_PAUSED must NOT verify playing even if AudioManager active
+        assertFalse(
+            MusicIntentHelper.evaluateExternalPlayback(
+                controllerPackage = "com.spotify.music",
+                ownPackage = "com.uacompanion.riko",
+                playbackState = android.media.session.PlaybackState.STATE_PAUSED,
+                isAudioManagerMusicActive = true,
+                isYueVoiceOutputActive = true,
+                hasAccPauseUi = false
+            )
+        )
+        // External Spotify controller STATE_PLAYING verifies cleanly
+        assertTrue(
+            MusicIntentHelper.evaluateExternalPlayback(
+                controllerPackage = "com.spotify.music",
+                ownPackage = "com.uacompanion.riko",
+                playbackState = android.media.session.PlaybackState.STATE_PLAYING,
+                isAudioManagerMusicActive = true,
+                isYueVoiceOutputActive = false,
+                hasAccPauseUi = false
+            )
+        )
+    }
 }

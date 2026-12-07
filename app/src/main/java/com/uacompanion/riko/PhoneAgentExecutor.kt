@@ -270,6 +270,16 @@ class PhoneAgentExecutor(
         return YueAccessibilityService.instance
     }
 
+    private fun missingAccessibilityResult(): AgentActionResult {
+        val osEnabled = YueAccessibilityService.isEnabled(context)
+        val msg = if (osEnabled) {
+            "Screen Control permission is granted in Settings, but Android Accessibility binding is not active yet. Open Settings -> Screen Control -> Open Settings and re-enable 'Yue Screen Agent'."
+        } else {
+            "Screen Control Accessibility permission is disabled. Tell the user to open Settings -> Screen Control -> Open Settings and turn ON 'Yue Screen Agent'."
+        }
+        return AgentActionResult(false, "APPS", if (osEnabled) "Binding Pending" else "Accessibility Off", msg)
+    }
+
     private fun isSensitiveTarget(target: String): Boolean {
         val t = target.lowercase(Locale.US)
         return listOf("pay", "purchase", "buy", "confirm", "delete", "transfer", "submit", "send")
@@ -277,26 +287,14 @@ class PhoneAgentExecutor(
     }
 
     private fun handleReadScreen(): AgentActionResult {
-        val svc = requireAccessibilityService()
-            ?: return AgentActionResult(
-                false,
-                "APPS",
-                "Accessibility Off",
-                "Screen Control Accessibility is disabled. Ask the user to enable 'Screen control' in the top-right Settings menu."
-            )
+        val svc = requireAccessibilityService() ?: return missingAccessibilityResult()
         YueAccessibilityService.notifyStep("Reading visible UI")
         val summary = svc.inspectScreenSummary()
         return AgentActionResult(true, "APPS", "Inspected Screen", summary)
     }
 
     private fun handleTapElement(target: String): AgentActionResult {
-        val svc = requireAccessibilityService()
-            ?: return AgentActionResult(
-                false,
-                "APPS",
-                "Accessibility Off",
-                "Screen Control Accessibility is disabled. Tell user to enable 'Screen control' in Settings."
-            )
+        val svc = requireAccessibilityService() ?: return missingAccessibilityResult()
         if (prefs.requireSensitiveConfirmation && isSensitiveTarget(target) && confirmSensitiveAction != null) {
             val approved = confirmSensitiveAction.invoke("Allow Yue to tap sensitive control: \"$target\"?")
             if (!approved) {
@@ -309,32 +307,28 @@ class PhoneAgentExecutor(
     }
 
     private fun handleTapCoordinates(x: Int, y: Int): AgentActionResult {
-        val svc = requireAccessibilityService()
-            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Screen Control first.")
+        val svc = requireAccessibilityService() ?: return missingAccessibilityResult()
         YueAccessibilityService.notifyStep("Tap ($x,$y)")
         val ok = svc.tapAt(x.toFloat(), y.toFloat())
         return AgentActionResult(ok, "APPS", "Tapped ($x,$y)", if (ok) "Tapped ($x,$y)." else "Gesture rejected.")
     }
 
     private fun handleTypeOnScreen(text: String, fieldHint: String): AgentActionResult {
-        val svc = requireAccessibilityService()
-            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Screen Control first.")
+        val svc = requireAccessibilityService() ?: return missingAccessibilityResult()
         YueAccessibilityService.notifyStep("Typing text")
         val (ok, msg) = svc.typeIntoField(fieldHint, text)
         return AgentActionResult(ok, "APPS", if (ok) "Typed text" else "Type failed", msg)
     }
 
     private fun handleScrollScreen(direction: String): AgentActionResult {
-        val svc = requireAccessibilityService()
-            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Screen Control first.")
+        val svc = requireAccessibilityService() ?: return missingAccessibilityResult()
         YueAccessibilityService.notifyStep("Scrolling $direction")
         val (ok, msg) = svc.scrollScreen(direction)
         return AgentActionResult(ok, "APPS", "Scroll $direction", msg)
     }
 
     private fun handleSystemButton(action: String): AgentActionResult {
-        val svc = requireAccessibilityService()
-            ?: return AgentActionResult(false, "APPS", "Accessibility Off", "Enable Screen Control first.")
+        val svc = requireAccessibilityService() ?: return missingAccessibilityResult()
         YueAccessibilityService.notifyStep("Nav: $action")
         val (ok, msg) = svc.performSystemAction(action)
         return AgentActionResult(ok, "APPS", "Nav: $action", msg)
@@ -514,11 +508,14 @@ class PhoneAgentExecutor(
 
         return try {
             context.startActivity(launchIntent)
+            if (YueAccessibilityService.instance != null) {
+                android.os.SystemClock.sleep(550L)
+            }
             AgentActionResult(
                 success = true,
                 orbNodeKey = "APPS",
                 badgeText = "Opened ${match.label}",
-                toolResponse = "Launched ${match.label} (${match.packageName}) on user's phone. You may call read_screen next to see what is inside."
+                toolResponse = "Launched ${match.label} (${match.packageName}) on user's phone. Call read_screen now to inspect what is visible before tapping or claiming task completion."
             )
         } catch (e: Exception) {
             AgentActionResult(false, "APPS", "Launch failed", "Failed to launch ${match.label}: ${e.message}")

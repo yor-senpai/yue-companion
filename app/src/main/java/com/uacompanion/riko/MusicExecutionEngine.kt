@@ -86,13 +86,33 @@ object MusicIntentHelper {
         return candidates.first() to emptyList()
     }
 
+    fun evaluateExternalPlayback(
+        controllerPackage: String?,
+        ownPackage: String,
+        playbackState: Int?,
+        isAudioManagerMusicActive: Boolean,
+        isYueVoiceOutputActive: Boolean,
+        hasAccPauseUi: Boolean
+    ): Boolean {
+        if (controllerPackage != null && !controllerPackage.equals(ownPackage, ignoreCase = true)) {
+            // PlaybackState.STATE_PLAYING == 3, PlaybackState.STATE_BUFFERING == 6
+            return playbackState == PlaybackState.STATE_PLAYING ||
+                playbackState == PlaybackState.STATE_BUFFERING
+        }
+        // Without an external MediaController, never let Yue's own speech trigger a false positive
+        if (isYueVoiceOutputActive) return false
+        return isAudioManagerMusicActive && hasAccPauseUi
+    }
+
     fun formatVerificationMessage(
         resolvedTitle: String,
         resolvedArtist: String,
         targetAppLabel: String,
-        status: MusicPlaybackStatus
+        status: MusicPlaybackStatus,
+        automationNote: String = ""
     ): AgentActionResult {
         val label = if (resolvedArtist.isNotBlank()) "$resolvedTitle — $resolvedArtist" else resolvedTitle
+        val extra = if (automationNote.isNotBlank()) " [$automationNote]" else ""
         return if (status.verifiedPlaying) {
             val activeInfo = buildString {
                 if (status.trackTitle.isNotBlank()) append(status.trackTitle) else append(label)
@@ -102,14 +122,14 @@ object MusicIntentHelper {
                 success = true,
                 orbNodeKey = "APPS",
                 badgeText = "Playing: $activeInfo",
-                toolResponse = "VERIFIED_PLAYING: Opened $targetAppLabel and confirmed active playback ($activeInfo, state=${status.stateLabel})."
+                toolResponse = "VERIFIED_PLAYING: Opened $targetAppLabel and confirmed active playback ($activeInfo, state=${status.stateLabel}).$extra"
             )
         } else {
             AgentActionResult(
                 success = false,
                 orbNodeKey = "APPS",
-                badgeText = "Found (Unverified): $label",
-                toolResponse = "FOUND_NOT_CONFIRMED: Found '$label' and opened $targetAppLabel, but active audio playback could not be verified yet (state=${status.stateLabel}). Do NOT claim music is playing; tell the user the song was opened and ask them to tap play if paused."
+                badgeText = "Not Playing: $label",
+                toolResponse = "FOUND_NOT_CONFIRMED: Opened $targetAppLabel for '$label', but active audio playback could not be verified (state=${status.stateLabel}).$extra Do NOT claim the song is playing; tell the user honestly what happened and ask if they want you to retry or check Settings permissions."
             )
         }
     }
@@ -179,8 +199,12 @@ class MusicExecutionEngine(
             )
         }
 
-        // 4. Wait briefly & verify actual Android playback state
-        val status = pollAndVerifyPlayback(targetPkg)
+        // 4. Verify initial auto-play OR actively tap search result / Play button via Accessibility
+        val (status, accNote) = executeAndVerifyWithAccessibility(
+            expectedPkg = targetPkg,
+            title = finalTitle,
+            artist = finalArtist
+        )
         lastVerificationSummary =
             "${if (status.verifiedPlaying) "PLAYING" else "UNVERIFIED"}: $finalTitle ($targetLabel, ${status.stateLabel})"
         prefs.appendActionLog("Music", lastVerificationSummary)
@@ -189,7 +213,8 @@ class MusicExecutionEngine(
             resolvedTitle = finalTitle,
             resolvedArtist = finalArtist,
             targetAppLabel = targetLabel,
-            status = status
+            status = status,
+            automationNote = accNote
         )
     }
 
@@ -410,15 +435,76 @@ class MusicExecutionEngine(
         }
     }
 
-    private fun pollAndVerifyPlayback(expectedPkg: String?): MusicPlaybackStatus {
-        repeat(6) { attempt ->
+    private fun executeAndVerifyWithAccessibility(
+        expectedPkg: String?,
+        title: String,
+        artist: String
+    ): Pair<MusicPlaybackStatus, String> {
+        // First brief poll in case MEDIA_PLAY_FROM_SEARCH immediately auto-started playback
+        repeat(3) {
             SystemClock.sleep(320L)
-            val status = readCurrentPlaybackStatus(expectedPkg)
+            val st = readCurrentPlaybackStatus(expectedPkg, title)
+            if (st.verifiedPlaying) return st to "Auto-played directly"
+        }
+
+        val acc = YueAccessibilityService.instance
+        if (acc == null) {
+            val st = pollAndVerifyPlayback(expectedPkg, title)
+            val note = if (YueAccessibilityService.isEnabled(context)) {
+                "Accessibility enabled in Settings but service not bound yet"
+            } else {
+                "Screen Control Accessibility is Off so search results could not be auto-tapped"
+            }
+            return st to note
+        }
+
+        // Give the opened player's search page a moment to populate result rows
+        SystemClock.sleep(750L)
+        YueAccessibilityService.notifyStep("Selecting track: $title")
+        val (rowClicked, rowMsg) = acc.clickMusicSearchResult(title, artist, expectedPkg)
+
+        if (rowClicked) {
+            repeat(3) {
+                SystemClock.sleep(430L)
+                val st = readCurrentPlaybackStatus(expectedPkg, title)
+                if (st.verifiedPlaying) return st to rowMsg
+            }
+            // If tapping opened an album/song sheet, try tapping an explicit "Play" button once
+            val (playClicked, playMsg) = acc.clickByTarget("Play")
+            if (playClicked) {
+                repeat(3) {
+                    SystemClock.sleep(400L)
+                    val st = readCurrentPlaybackStatus(expectedPkg, title)
+                    if (st.verifiedPlaying) return st to "$rowMsg -> $playMsg"
+                }
+            }
+            val finalSt = readCurrentPlaybackStatus(expectedPkg, title)
+            return finalSt to "$rowMsg (Play tap=${if (playClicked) playMsg else "not needed/not found"})"
+        }
+
+        // Direct fallback to any visible Play button before giving up
+        val (directPlay, directMsg) = acc.clickByTarget("Play")
+        if (directPlay) {
+            repeat(3) {
+                SystemClock.sleep(420L)
+                val st = readCurrentPlaybackStatus(expectedPkg, title)
+                if (st.verifiedPlaying) return st to directMsg
+            }
+        }
+        val finalSt = readCurrentPlaybackStatus(expectedPkg, title)
+        return finalSt to rowMsg
+    }
+
+    private fun pollAndVerifyPlayback(expectedPkg: String?, expectedTitle: String = ""): MusicPlaybackStatus {
+        repeat(4) { attempt ->
+            SystemClock.sleep(320L)
+            val status = readCurrentPlaybackStatus(expectedPkg, expectedTitle)
             if (status.verifiedPlaying) return status
             // On attempt 2, if NotificationListener sees a matching paused controller, try transport play
             if (attempt == 2) {
                 val ctrl = getActiveMediaControllers().firstOrNull {
-                    expectedPkg.isNullOrBlank() || it.packageName == expectedPkg
+                    (expectedPkg.isNullOrBlank() || it.packageName == expectedPkg) &&
+                        it.packageName != context.packageName
                 }
                 if (ctrl != null && ctrl.playbackState?.state != PlaybackState.STATE_PLAYING) {
                     try {
@@ -428,14 +514,16 @@ class MusicExecutionEngine(
                 }
             }
         }
-        return readCurrentPlaybackStatus(expectedPkg)
+        return readCurrentPlaybackStatus(expectedPkg, expectedTitle)
     }
 
-    private fun readCurrentPlaybackStatus(expectedPkg: String?): MusicPlaybackStatus {
+    private fun readCurrentPlaybackStatus(expectedPkg: String?, expectedTitle: String = ""): MusicPlaybackStatus {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val isAudioActive = audioManager.isMusicActive
+        val yueSpeakingNow = AudioEngine.isAnyYueOutputActive()
+        val accPauseUi = YueAccessibilityService.instance?.hasVisiblePlaybackPauseControl(expectedTitle) == true
 
-        val controllers = getActiveMediaControllers()
+        val controllers = getActiveMediaControllers().filter { it.packageName != context.packageName }
         val matched = controllers.firstOrNull {
             expectedPkg.isNullOrBlank() || it.packageName == expectedPkg
         } ?: controllers.firstOrNull()
@@ -445,16 +533,23 @@ class MusicExecutionEngine(
             val meta = matched.metadata
             val track = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
             val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
-            val playing = state == PlaybackState.STATE_PLAYING
+            val playing = MusicIntentHelper.evaluateExternalPlayback(
+                controllerPackage = matched.packageName,
+                ownPackage = context.packageName,
+                playbackState = state,
+                isAudioManagerMusicActive = isAudioActive,
+                isYueVoiceOutputActive = yueSpeakingNow,
+                hasAccPauseUi = accPauseUi
+            )
             val stateName = when (state) {
                 PlaybackState.STATE_PLAYING -> "STATE_PLAYING"
                 PlaybackState.STATE_BUFFERING -> "STATE_BUFFERING"
                 PlaybackState.STATE_PAUSED -> "STATE_PAUSED"
                 PlaybackState.STATE_STOPPED -> "STATE_STOPPED"
-                else -> if (isAudioActive) "AUDIO_ACTIVE" else "STATE_$state"
+                else -> "STATE_$state"
             }
             return MusicPlaybackStatus(
-                verifiedPlaying = playing || (isAudioActive && matched.packageName == expectedPkg),
+                verifiedPlaying = playing,
                 appPackage = matched.packageName,
                 trackTitle = track,
                 trackArtist = artist,
@@ -462,12 +557,26 @@ class MusicExecutionEngine(
             )
         }
 
+        val notifEnabled = YueNotificationListener.isEnabled(context)
+        val verifiedFallback = MusicIntentHelper.evaluateExternalPlayback(
+            controllerPackage = null,
+            ownPackage = context.packageName,
+            playbackState = null,
+            isAudioManagerMusicActive = isAudioActive,
+            isYueVoiceOutputActive = yueSpeakingNow,
+            hasAccPauseUi = accPauseUi
+        )
         return MusicPlaybackStatus(
-            verifiedPlaying = isAudioActive,
+            verifiedPlaying = verifiedFallback,
             appPackage = expectedPkg ?: "AudioManager",
-            trackTitle = "",
+            trackTitle = if (verifiedFallback) expectedTitle else "",
             trackArtist = "",
-            stateLabel = if (isAudioActive) "AUDIO_ACTIVE" else "NOT_PLAYING (Notification access optional for session metadata)"
+            stateLabel = when {
+                verifiedFallback -> "AUDIO_ACTIVE + UI Pause Confirmed"
+                yueSpeakingNow -> "UNVERIFIED (Yue voice output active)"
+                !notifEnabled -> "NOT_VERIFIED (Enable Notification Access for MediaSession verification)"
+                else -> "NOT_PLAYING"
+            }
         )
     }
 

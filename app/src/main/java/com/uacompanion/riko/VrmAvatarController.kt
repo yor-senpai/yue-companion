@@ -232,7 +232,8 @@ class VrmAvatarController(
         }
 
         val targetModelUrl = if (prefs.useCustomVrm && customVrmFile().exists()) {
-            "https://appassets.androidplatform.net/custom/custom_avatar.vrm"
+            val stamp = customVrmFile().lastModified()
+            "https://appassets.androidplatform.net/custom/custom_avatar.vrm?v=$stamp"
         } else {
             "./sample_avatar.vrm"
         }

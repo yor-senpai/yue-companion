@@ -94,7 +94,7 @@ object GeminiLiveProtocol {
                 .put(
                     fnDecl(
                         name = "read_screen",
-                        description = "Read the active app screen UI elements, visible text, input boxes, clickable buttons, and pixel coordinates via Accessibility Agent.",
+                        description = "Inspect the active foreground app screen UI hierarchy, visible text, editable boxes, buttons, and coordinates via Accessibility Service. Also detects whether Screen Control permission is missing or binding stalled.",
                         props = JSONObject(),
                         required = emptyList()
                     )
@@ -102,7 +102,7 @@ object GeminiLiveProtocol {
                 .put(
                     fnDecl(
                         name = "tap_screen_element",
-                        description = "Click a button, chat row, tab, or link on the current phone screen by its visible text or label.",
+                        description = "Click a visible song row, button, chat, tab, or link on the current phone screen by its visible text or content description. For sensitive actions (pay, delete, send), user confirmation is required.",
                         props = JSONObject()
                             .put("target", prop("STRING", "Visible text or button description to tap")),
                         required = listOf("target")
@@ -295,7 +295,7 @@ object GeminiLiveProtocol {
                 .put(
                     fnDecl(
                         name = "play_music",
-                        description = "Search for a specific song/artist, open the actual music app on the phone (Spotify, YouTube Music, Apple Music, or default player), initiate playback, and return verified playback status. NEVER claim music is playing unless this tool confirms VERIFIED_PLAYING.",
+                        description = "Resolve song/artist, open the music app (Spotify, YouTube Music, Apple Music, etc.), tap the matching track/Play button via Accessibility when needed, and verify active playback via MediaSession/Audio. NEVER claim playback started unless VERIFIED_PLAYING is returned.",
                         props = JSONObject()
                             .put("query", prop("STRING", "Full song query such as 'Bare Minimum' or 'Believer Imagine Dragons'"))
                             .put("title", prop("STRING", "Optional song title if explicitly separated"))

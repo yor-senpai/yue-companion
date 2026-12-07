@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+
 const EMOTION_RECIPES = {
   neutral:   { happy: 0.00, sad: 0.00, angry: 0.00, relaxed: 0.05, surprised: 0.00 },
   calm:      { happy: 0.08, sad: 0.00, angry: 0.00, relaxed: 0.35, surprised: 0.00 },
@@ -35,6 +37,9 @@ export class ExpressionController {
     this.saccadeTimer = 1.4;
     this.lookOffset = { x: 0, y: 0 };
     this.lookTargetOffset = { x: 0, y: 0 };
+    // Three-VRM's VRMLookAt calls target.getWorldPosition(vec) every frame, so target MUST be an Object3D
+    this.lookAtTargetObj = new THREE.Object3D();
+    this.lookAtTargetObj.name = 'YueLookAtTarget';
   }
 
   inspectVrm(vrm) {
@@ -125,6 +130,7 @@ export class ExpressionController {
     }
 
     // Subtle natural eye gaze / saccades toward camera or thinking angle
+    this.ensureLookAtTarget(vrm, camera, vrm.scene?.parent || null);
     if (vrm.lookAt && camera) {
       this.saccadeTimer -= dt;
       if (this.saccadeTimer <= 0) {
@@ -152,16 +158,43 @@ export class ExpressionController {
       this.lookOffset.x += (this.lookTargetOffset.x - this.lookOffset.x) * lookK;
       this.lookOffset.y += (this.lookTargetOffset.y - this.lookOffset.y) * lookK;
 
-      if (!vrm.lookAt.target) {
-        vrm.lookAt.target = { position: camera.position.clone() };
-      }
-      if (vrm.lookAt.target?.position) {
-        vrm.lookAt.target.position.set(
+      const targetObj = vrm.lookAt.target;
+      if (targetObj && targetObj.isObject3D && typeof targetObj.getWorldPosition === 'function') {
+        targetObj.position.set(
           camera.position.x + this.lookOffset.x,
           camera.position.y + this.lookOffset.y,
           camera.position.z
         );
+        targetObj.updateMatrixWorld(true);
       }
+    }
+  }
+
+  ensureLookAtTarget(vrm, camera, sceneRef = null) {
+    if (!vrm?.lookAt) return null;
+    const current = vrm.lookAt.target;
+    const valid = current && current.isObject3D && typeof current.getWorldPosition === 'function';
+    if (!valid) {
+      if (sceneRef && this.lookAtTargetObj.parent !== sceneRef) {
+        sceneRef.add(this.lookAtTargetObj);
+      }
+      if (camera?.position) {
+        this.lookAtTargetObj.position.copy(camera.position);
+        this.lookAtTargetObj.updateMatrixWorld(true);
+      }
+      vrm.lookAt.target = this.lookAtTargetObj;
+    } else if (sceneRef && current === this.lookAtTargetObj && current.parent !== sceneRef) {
+      sceneRef.add(current);
+    }
+    return vrm.lookAt.target;
+  }
+
+  releaseLookAtTarget(vrm) {
+    if (vrm?.lookAt) {
+      vrm.lookAt.target = null;
+    }
+    if (this.lookAtTargetObj.parent) {
+      this.lookAtTargetObj.parent.remove(this.lookAtTargetObj);
     }
   }
 }

@@ -453,6 +453,8 @@ class AudioEngine(
     private val activeOutputSampleRate = AtomicInteger(24000)
     @Volatile
     private var activeMicSourceName: String = "None"
+    @Volatile
+    private var hardwareAecActive: Boolean = false
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -596,6 +598,7 @@ class AudioEngine(
                             if (now - idleSinceMs >= drainWaitMs) {
                                 turnCompleteFlag.set(false)
                                 lastSpeakingFlag.set(false)
+                                globalYueOutputActive.set(false)
                                 onLipSyncFrame(LipSyncFrame.SILENT)
                                 onSpeakingChanged(false)
                                 idleSinceMs = 0L
@@ -611,6 +614,7 @@ class AudioEngine(
                 }
 
                 if (!lastSpeakingFlag.getAndSet(true)) {
+                    globalYueOutputActive.set(true)
                     onSpeakingChanged(true)
                 }
 
@@ -776,6 +780,7 @@ class AudioEngine(
             }
         }
         if (lastSpeakingFlag.getAndSet(false)) {
+            globalYueOutputActive.set(false)
             onLipSyncFrame(LipSyncFrame.SILENT)
             onSpeakingChanged(false)
         }
@@ -791,6 +796,7 @@ class AudioEngine(
             releaseTrackInternal()
         }
         if (lastSpeakingFlag.getAndSet(false)) {
+            globalYueOutputActive.set(false)
             onLipSyncFrame(LipSyncFrame.SILENT)
             onSpeakingChanged(false)
         }
@@ -853,34 +859,36 @@ class AudioEngine(
                         VadEvent.SPEECH_STARTED -> {
                             vadSpeechStarts.incrementAndGet()
                             onUserSpeechStarted()
-                            for (pkt in res.framesToSend) {
-                                micChunksSent.incrementAndGet()
-                                onMicChunk(pkt, pkt.size)
-                            }
                         }
                         VadEvent.BARGE_IN -> {
                             vadBargeIns.incrementAndGet()
                             onBargeInDetected()
-                            for (pkt in res.framesToSend) {
-                                micChunksSent.incrementAndGet()
-                                onMicChunk(pkt, pkt.size)
-                            }
-                        }
-                        VadEvent.SPEECH_ACTIVE -> {
-                            for (pkt in res.framesToSend) {
-                                micChunksSent.incrementAndGet()
-                                onMicChunk(pkt, pkt.size)
-                            }
                         }
                         VadEvent.SPEECH_ENDED -> {
                             vadSpeechEnds.incrementAndGet()
-                            for (pkt in res.framesToSend) {
-                                micChunksSent.incrementAndGet()
-                                onMicChunk(pkt, pkt.size)
-                            }
                             onUserSpeechEnded()
                         }
-                        VadEvent.NONE -> Unit
+                        VadEvent.SPEECH_ACTIVE, VadEvent.NONE -> Unit
+                    }
+
+                    // Preserve V1 continuous PCM streaming when not echoing; gate only when Yue speaks without AEC
+                    if (!yueSpeaking || hardwareAecActive) {
+                        micChunksSent.incrementAndGet()
+                        onMicChunk(copy, read)
+                    } else {
+                        when (res.event) {
+                            VadEvent.SPEECH_STARTED, VadEvent.BARGE_IN -> {
+                                for (pkt in res.framesToSend) {
+                                    micChunksSent.incrementAndGet()
+                                    onMicChunk(pkt, pkt.size)
+                                }
+                            }
+                            VadEvent.SPEECH_ACTIVE, VadEvent.SPEECH_ENDED -> {
+                                micChunksSent.incrementAndGet()
+                                onMicChunk(copy, read)
+                            }
+                            VadEvent.NONE -> Unit
+                        }
                     }
                 } else if (read < 0) {
                     consecutiveErrors++
@@ -973,9 +981,13 @@ class AudioEngine(
 
         val record = chosenRecord ?: return null
         activeMicSourceName = chosenLabel
+        hardwareAecActive = false
         try {
             if (AcousticEchoCanceler.isAvailable()) {
-                aec = AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
+                aec = AcousticEchoCanceler.create(record.audioSessionId)?.apply {
+                    enabled = true
+                    hardwareAecActive = this.enabled
+                }
             }
             if (NoiseSuppressor.isAvailable()) {
                 ns = NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
@@ -986,6 +998,7 @@ class AudioEngine(
     }
 
     private fun releaseRecorderObjectsOnly() {
+        hardwareAecActive = false
         try {
             audioRecord?.stop()
         } catch (_: Exception) {
@@ -1047,6 +1060,10 @@ class AudioEngine(
     companion object {
         const val INPUT_SAMPLE_RATE_HZ = 16000
         const val FRAME_BYTES = 1280 // 40ms @ 16kHz 16-bit mono
+
+        private val globalYueOutputActive = AtomicBoolean(false)
+
+        fun isAnyYueOutputActive(): Boolean = globalYueOutputActive.get()
 
         fun computePcm16Rms(pcmBytes: ByteArray, validLength: Int = pcmBytes.size): Float {
             val safeLen = min(validLength, pcmBytes.size)

@@ -68,6 +68,8 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     private lateinit var phoneAgentExecutor: PhoneAgentExecutor
     private lateinit var voiceSessionManager: VoiceSessionManager
     private lateinit var vrmAvatarController: VrmAvatarController
+    private lateinit var yueOrbController: YueOrbWebController
+    private var useNativeOrbFallback = true
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -123,15 +125,24 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     private val screenCaptureConsentLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
             if (res.resultCode == Activity.RESULT_OK && res.data != null) {
-                ScreenCaptureManager.saveConsent(res.resultCode, res.data)
-                YueAgentForegroundService.startForProjection(this)
                 prefs.screenReadingEnabled = true
-                showToast("Screen reading enabled")
+                ScreenCaptureManager.activateSessionAsync(this, res.resultCode, res.data) { ok, err ->
+                    runOnUiThread {
+                        if (ok) {
+                            showToast("Screen reading active")
+                        } else {
+                            showToast(err ?: "Screen capture setup failed")
+                        }
+                        refreshSettingsScreen()
+                    }
+                }
             } else {
                 prefs.screenReadingEnabled = false
+                ScreenCaptureManager.stopProjectionSession()
+                YueAgentForegroundService.stopProjectionOnly(this)
                 showToast("Screen reading permission cancelled")
+                refreshSettingsScreen()
             }
-            refreshSettingsScreen()
         }
 
     private val profilePhotoPicker =
@@ -206,6 +217,16 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             callback = this
         )
 
+        yueOrbController = YueOrbWebController(
+            context = this,
+            prefs = prefs,
+            container = binding.incHome.orbWebSlot,
+            onFallbackChanged = { fallback ->
+                useNativeOrbFallback = fallback
+                updateHomeAvatarViewMode()
+            }
+        )
+
         vrmAvatarController = VrmAvatarController(
             context = this,
             prefs = prefs,
@@ -228,6 +249,17 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                     binding.tvAutomationStep.text = step
                 }
             }
+        }
+        YueAccessibilityService.onConnectionChanged = {
+            mainHandler.post { refreshSettingsScreen() }
+        }
+        ScreenCaptureManager.onSessionStateChanged = {
+            mainHandler.post { refreshSettingsScreen() }
+        }
+
+        // Restore eligible background readiness after app process restart
+        if (prefs.heyYueEnabled && hasMicPermission()) {
+            YueAgentForegroundService.startForAssistant(this)
         }
 
         if (FirebaseBackend.currentUser(this, prefs) != null) {
@@ -255,6 +287,8 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         applyThemePreset(prefs.themePreset)
         applyOrbProfile(prefs.orbProfile)
         binding.incHome.jarvisOrbView.setReducedMotion(prefs.reducedMotion)
+        yueOrbController.ensureInitialized()
+        yueOrbController.setReducedMotion(prefs.reducedMotion)
         updateHomeAvatarViewMode()
         refreshAllScreens()
         updateVoiceUiState(VoiceSessionState.IDLE, null)
@@ -308,8 +342,10 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
 
         binding.btnStopAutomation.setOnClickListener {
             YueAccessibilityService.stopAutomation()
-            ScreenCaptureManager.clearConsent()
+            ScreenCaptureManager.stopProjectionSession()
+            YueAgentForegroundService.stopProjectionOnly(this)
             binding.automationBanner.visibility = View.GONE
+            refreshSettingsScreen()
             showToast("Screen automation stopped")
         }
     }
@@ -340,7 +376,8 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         updateDrawerHighlight(target)
 
         val orbVisible = target == ScreenId.HOME && !prefs.homeVrmMode && !isActivityPaused.get()
-        binding.incHome.jarvisOrbView.setPaused(!orbVisible)
+        binding.incHome.jarvisOrbView.setPaused(!orbVisible || !useNativeOrbFallback)
+        yueOrbController.setVisibleAndPaused(target == ScreenId.HOME && !prefs.homeVrmMode, isActivityPaused.get())
 
         // Attach single isolated VRM WebView to active VRM container (never duplicate WebViews!)
         when {
@@ -461,7 +498,10 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         val h = binding.incHome
         val vrmOnHome = prefs.homeVrmMode && prefs.vrmEnabled
         h.btnHomeToggleAvatar.text = if (vrmOnHome) "3D VRM" else "Orb"
-        h.jarvisOrbView.visibility = if (vrmOnHome) View.GONE else View.VISIBLE
+        h.jarvisOrbView.visibility = if (!vrmOnHome && useNativeOrbFallback) View.VISIBLE else View.GONE
+        h.orbWebSlot.visibility = if (!vrmOnHome && !useNativeOrbFallback) View.VISIBLE else View.GONE
+        h.jarvisOrbView.setPaused(vrmOnHome || !useNativeOrbFallback || activeScreen != ScreenId.HOME || isActivityPaused.get())
+        yueOrbController.setVisibleAndPaused(!vrmOnHome && activeScreen == ScreenId.HOME, isActivityPaused.get())
         h.vrmHomeSlot.visibility = if (vrmOnHome) View.VISIBLE else View.GONE
         h.orbTouchHint.text = if (vrmOnHome) {
             "Drag to orbit 3D Yue · tap Orb above to switch"
@@ -757,8 +797,10 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
 
         p.btnResetPrompt.setOnClickListener {
             prefs.resetSystemPromptToDefault()
+            prefs.resetVoiceToV1Default()
+            p.spProfileVoice.setSelection(Prefs.SUPPORTED_VOICES.indexOf(Prefs.DEFAULT_VOICE).coerceAtLeast(0))
             p.etProfileSystemPrompt.setText(prefs.systemPrompt)
-            showToast("Reset default Yue prompt")
+            showToast("Restored V1 Anime Voice (Aoede) + Yue Prompt")
         }
 
         p.btnSaveProfileAll.setOnClickListener {
@@ -1031,6 +1073,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                 R.id.swSetReducedMotion -> {
                     prefs.reducedMotion = checked
                     binding.incHome.jarvisOrbView.setReducedMotion(checked)
+                    yueOrbController.setReducedMotion(checked)
                 }
                 R.id.swSetEnableVrm -> {
                     prefs.vrmEnabled = checked
@@ -1059,6 +1102,13 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             if (hasMicPermission()) showToast("Microphone permission already granted")
             else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+        s.btnSetReauthScreenReading.setOnClickListener {
+            handleScreenReadingToggle(true)
+        }
+        s.btnSetOpenAccessibility.setOnClickListener {
+            showToast("Enable 'Yue Screen Agent' in Accessibility Settings")
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
         s.btnSetConnectApps.setOnClickListener { showConnectAppsDialog() }
 
         s.btnThemeMidnight.setOnClickListener { applyThemePreset(YueThemePreset.MIDNIGHT) }
@@ -1086,14 +1136,95 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     private fun refreshSettingsScreen() {
         isSyncingSettingsSwitches = true
         val s = binding.incSettings
+        val lavender = ContextCompat.getColor(this, R.color.accent_lavender)
+        val amber = ContextCompat.getColor(this, R.color.accent_amber)
+        val muted = prefs.themePreset.textMutedColor
+
         s.setVoiceSummary.text = "${prefs.voice} · ${prefs.agentMode.title}"
-        s.swSetHeyYue.isChecked = prefs.heyYueEnabled && hasMicPermission()
+
+        // Separate Saved User Preference (switch) from Live Android Permission State (status badge + button)
+        val micGranted = hasMicPermission()
+        s.swSetHeyYue.isChecked = prefs.heyYueEnabled
+        s.tvSetHeyYueStatus.text = when {
+            prefs.heyYueEnabled && micGranted && YueAgentForegroundService.isAssistantForegroundActive ->
+                "Status: Background assistant active"
+            prefs.heyYueEnabled && micGranted ->
+                "Status: Permission granted (starting standby)"
+            prefs.heyYueEnabled ->
+                "Status: Microphone permission required"
+            else -> "Status: Off"
+        }
+        s.tvSetHeyYueStatus.setTextColor(
+            when {
+                prefs.heyYueEnabled && micGranted -> lavender
+                prefs.heyYueEnabled -> amber
+                else -> muted
+            }
+        )
+
         s.swSetBackgroundAssistant.isChecked = prefs.bubbleOnHeyYue
         s.swSetV1VoiceMode.isChecked = prefs.v1MinimalVoiceMode
         s.swSetSensitiveConfirm.isChecked = prefs.requireSensitiveConfirmation
-        s.swSetScreenReading.isChecked = prefs.screenReadingEnabled && ScreenCaptureManager.hasConsent
-        s.swSetScreenControl.isChecked = YueAccessibilityService.isEnabled(this)
-        s.swSetNotifAccess.isChecked = YueNotificationListener.isEnabled(this)
+
+        // Screen Reading: saved preference vs MediaProjection live session
+        val srState = ScreenCaptureManager.sessionState(prefs)
+        s.swSetScreenReading.isChecked = prefs.screenReadingEnabled
+        when (srState) {
+            ScreenReadingSessionState.SESSION_ACTIVE -> {
+                s.tvSetScreenReadingStatus.text = "Status: Capture session active"
+                s.tvSetScreenReadingStatus.setTextColor(lavender)
+                s.btnSetReauthScreenReading.visibility = View.GONE
+            }
+            ScreenReadingSessionState.PERMISSION_REQUIRED_AFTER_RESTART -> {
+                s.tvSetScreenReadingStatus.text =
+                    "Status: Capture session inactive — Android requires fresh capture consent after restart"
+                s.tvSetScreenReadingStatus.setTextColor(amber)
+                s.btnSetReauthScreenReading.visibility = View.VISIBLE
+            }
+            ScreenReadingSessionState.OFF -> {
+                s.tvSetScreenReadingStatus.text = "Status: Off"
+                s.tvSetScreenReadingStatus.setTextColor(muted)
+                s.btnSetReauthScreenReading.visibility = View.GONE
+            }
+        }
+
+        // Screen Control: saved preference vs actual Android Accessibility enabled + bound instance
+        val accOsEnabled = YueAccessibilityService.isEnabled(this)
+        val accBound = YueAccessibilityService.instance != null
+        s.swSetScreenControl.isChecked = prefs.screenControlEnabled
+        when {
+            accBound -> {
+                s.tvSetScreenControlStatus.text = "Status: Permission available & Connected"
+                s.tvSetScreenControlStatus.setTextColor(lavender)
+                s.btnSetOpenAccessibility.visibility = View.GONE
+            }
+            accOsEnabled -> {
+                s.tvSetScreenControlStatus.text =
+                    "Status: Enabled in Android Settings (service binding pending — re-toggle in Settings if unresponsive)"
+                s.tvSetScreenControlStatus.setTextColor(amber)
+                s.btnSetOpenAccessibility.visibility = View.VISIBLE
+            }
+            prefs.screenControlEnabled -> {
+                s.tvSetScreenControlStatus.text = "Status: Screen Control permission required"
+                s.tvSetScreenControlStatus.setTextColor(amber)
+                s.btnSetOpenAccessibility.visibility = View.VISIBLE
+            }
+            else -> {
+                s.tvSetScreenControlStatus.text = "Status: Off"
+                s.tvSetScreenControlStatus.setTextColor(muted)
+                s.btnSetOpenAccessibility.visibility = View.GONE
+            }
+        }
+
+        val notifOn = YueNotificationListener.isEnabled(this)
+        s.swSetNotifAccess.isChecked = notifOn
+        s.tvSetNotifStatus.text = if (notifOn) {
+            "Status: Connected (real playback & notification metadata active)"
+        } else {
+            "Status: Permission required (optional for MediaSession track verification)"
+        }
+        s.tvSetNotifStatus.setTextColor(if (notifOn) lavender else muted)
+
         s.swSetCallAssistant.isChecked = prefs.callAssistantEnabled
         s.swSetReducedMotion.isChecked = prefs.reducedMotion
         s.swSetEnableVrm.isChecked = prefs.vrmEnabled
@@ -1431,6 +1562,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         val norm = profile.lowercase(Locale.US)
         prefs.orbProfile = norm
         binding.incHome.jarvisOrbView.setOrbProfile(norm)
+        yueOrbController.setProfile(norm)
         binding.incSettings.tvOrbPerfNote.text = when (norm) {
             "low" -> "Low · 30fps battery saver"
             "high" -> "High · 60fps volumetric"
@@ -1496,6 +1628,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                     st == VoiceSessionState.YUE_SPEAKING
 
                 binding.incHome.jarvisOrbView.setVoiceLevel(visualLevel)
+                yueOrbController.setAudioLevel(visualLevel)
                 binding.incHome.yueWaveformView.setVoiceState(visualLevel, activeWave)
                 binding.incLiveModel.liveWaveformView.setVoiceState(visualLevel, activeWave)
                 vrmAvatarController.setLipSyncFrame(lip)
@@ -1587,6 +1720,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         val preset = prefs.themePreset
 
         h.jarvisOrbView.setSessionState(state)
+        yueOrbController.setSessionState(state)
 
         val statusLabel = when (state) {
             VoiceSessionState.IDLE -> getString(R.string.status_idle)
@@ -1744,15 +1878,13 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     }
 
     private fun handleScreenReadingToggle(enable: Boolean) {
+        prefs.screenReadingEnabled = enable
         if (enable) {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             screenCaptureConsentLauncher.launch(mpm.createScreenCaptureIntent())
         } else {
-            prefs.screenReadingEnabled = false
-            ScreenCaptureManager.clearConsent()
-            if (!prefs.heyYueEnabled && !voiceSessionManager.isLiveSessionOn()) {
-                YueAgentForegroundService.stop(this)
-            }
+            ScreenCaptureManager.stopProjectionSession()
+            YueAgentForegroundService.stopProjectionOnly(this)
             refreshSettingsScreen()
         }
     }
@@ -1760,7 +1892,8 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     private fun handleScreenControlToggle(enable: Boolean) {
         prefs.screenControlEnabled = enable
         val active = YueAccessibilityService.isEnabled(this)
-        if (enable && !active) {
+        val bound = YueAccessibilityService.instance != null
+        if (enable && (!active || !bound)) {
             showToast("Enable 'Yue Screen Agent' in Accessibility Settings")
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         } else if (!enable && active) {
@@ -1812,7 +1945,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> {
-                        if (!prefs.screenReadingEnabled || !ScreenCaptureManager.hasConsent) {
+                        if (ScreenCaptureManager.sessionState(prefs) != ScreenReadingSessionState.SESSION_ACTIVE) {
                             handleScreenReadingToggle(true)
                         } else {
                             Thread {
@@ -1922,7 +2055,8 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             appendLine("Audio VAD   : Starts=${diag.vadSpeechStarts} Ends=${diag.vadSpeechEnds} BargeIn=${diag.vadBargeIns} Floor=${String.format(Locale.US, "%.4f", diag.noiseFloorRms)}")
             appendLine("Audio Out   : ${diag.outputSampleRateHz}Hz Q=${diag.queueDepth} Drop=${diag.queueOverflows} Muted=${diag.isSpeakerMuted}")
             appendLine("Music State : ${phoneAgentExecutor.musicStatusSummary()}")
-            appendLine("Permissions : Mic=${hasMicPermission()} | Acc=${YueAccessibilityService.isEnabled(this@MainActivity)} | Notif=${YueNotificationListener.isEnabled(this@MainActivity)} | ScreenCap=${ScreenCaptureManager.hasConsent}")
+            appendLine("Voice Model : ${prefs.model} | Voice=${prefs.voice}")
+            appendLine("Permissions : Mic=${hasMicPermission()} | Acc=${YueAccessibilityService.isEnabled(this@MainActivity)}(Bound=${YueAccessibilityService.instance != null}, Pref=${prefs.screenControlEnabled}) | Notif=${YueNotificationListener.isEnabled(this@MainActivity)} | ScreenCap=${ScreenCaptureManager.sessionState(prefs)}")
             appendLine("Backend     : $latestBackendStatusText")
             appendLine("Gmail OAuth : ${if (prefs.gmailAccessToken.isNotBlank()) "Authorized" else "Not linked"} | Apps=${connectedAppsRepository.getAll().size}")
             appendLine("--- Recent Action Logs ---")
@@ -2207,6 +2341,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         super.onPause()
         isActivityPaused.set(true)
         binding.incHome.jarvisOrbView.setPaused(true)
+        yueOrbController.setVisibleAndPaused(false, paused = true)
         binding.incHome.yueWaveformView.setPaused(true)
         binding.incLiveModel.liveWaveformView.setPaused(true)
         vrmAvatarController.setPaused(true)
@@ -2217,12 +2352,15 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         super.onResume()
         isActivityPaused.set(false)
         val orbVisible = activeScreen == ScreenId.HOME && !prefs.homeVrmMode
-        binding.incHome.jarvisOrbView.setPaused(!orbVisible)
+        binding.incHome.jarvisOrbView.setPaused(!orbVisible || !useNativeOrbFallback)
+        yueOrbController.setVisibleAndPaused(orbVisible, paused = false)
         binding.incHome.yueWaveformView.setPaused(false)
         binding.incLiveModel.liveWaveformView.setPaused(false)
         vrmAvatarController.setPaused(false)
         vrmAvatarController.pushSystemPressure()
         refreshSettingsScreen()
+        // Reconcile delayed Android Accessibility / MediaProjection service re-binding cleanly
+        mainHandler.postDelayed({ if (!isDestroyed) refreshSettingsScreen() }, 350L)
         if (activeScreen == ScreenId.MONITOR) {
             refreshMonitorScreen()
             mainHandler.postDelayed(monitorRefreshRunnable, 1000L)
@@ -2241,9 +2379,12 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
 
     override fun onDestroy() {
         YueAccessibilityService.onAutomationStateChanged = null
+        YueAccessibilityService.onConnectionChanged = null
+        ScreenCaptureManager.onSessionStateChanged = null
         mainHandler.removeCallbacksAndMessages(null)
         uiScope.cancel()
         voiceSessionManager.release()
+        yueOrbController.dispose()
         vrmAvatarController.dispose()
         super.onDestroy()
     }

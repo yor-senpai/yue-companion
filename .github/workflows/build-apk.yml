@@ -73,19 +73,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Yue ${{ env.RELEASE_TAG }} (Yue 2.0 Purple UI + Hands-Free Live Voice + Expressive VRM)
+          name: Yue ${{ env.RELEASE_TAG }} (Yue 2.0 + V1 Aoede Voice + Volumetric Nebula Orb + VRM lookAt Fix)
           body: |
-            **Yue ${{ env.RELEASE_TAG }}** — **Yue 2.0** major update featuring the **Purple Cosmic Glass UI**, **Hands-Free Gemini Live Voice Mode** with **10-State Audio Session Manager**, **Expressive Real-Time VRM Animation & 5-Viseme Lip Sync**, and **Low-End Android Adaptive Rendering**.
+            **Yue ${{ env.RELEASE_TAG }}** — **Yue 2.0** upgrade restoring Yue V1's anime female voice & continuous streaming alongside the Purple Volumetric Nebula Orb, fixed 3D VRM loader, persistent Android permissions, and real Accessibility screen automation.
 
             ### Highlights in ${{ env.RELEASE_TAG }}
-            - **Hands-Free Live Session + Fixed Mic ON/OFF Loop (`VoiceSessionManager`, `AudioEngine`, `GeminiLiveClient`)**:
-              - Persistent toggle-based **Live Session** (`Start Live Session` / tap-only mic mute — never push-to-talk)
-              - Explicit **10-state machine** (`IDLE`, `CONNECTING`, `CONNECTED`, `LISTENING`, `USER_SPEAKING`, `PROCESSING`, `YUE_SPEAKING`, `RECONNECTING`, `ERROR`, `STOPPING`) preventing conflicting state transitions
-              - Single persistent `AudioRecord` + Android `AudioFocus` handling + adaptive VAD pre-roll/hangover & echo-tail guard + monotonic WebSocket generation guard preventing double `onError` & disconnect flicker
-              - Zero silent fallback to Android system TTS — real Gemini Live error reporting
-            - **Expressive Live VRM Avatar & Real-Time Lip Sync (`web-builder/src/`, `VrmAvatarController`)**:
-              - 5-viseme PCM formant analyzer (`aa`, `ih`, `ou`, `ee`, `oh` + `jaw`), automatic blinking, saccades, gaze, 8 emotion presets, breathing, gesture triggers, and modular timeline `MotionClipRegistry`
-              - Adaptive GPU/RAM quality profiles (`AUTO`, `LOW`, `BALANCED`, `HIGH`) with isolated WebView crash recovery
-            - **Yue 2.0 Purple UI (9 Complete Screens)**:
-              - Orb Home (with inline Orb ↔ 3D VRM switch), Chat & Voice Transcript, Profile & Memory, Settings, Live Model (VRM), 3D Model Studio, Gallery, System & Orb Monitor, and About
+            - **Restored V1 Anime Female Voice (`Aoede`) & Continuous Voice Streaming**:
+              - Restored V1 default voice `Aoede` (`models/gemini-2.5-flash-native-audio-preview-12-2025`), hardware AEC continuous capture streaming, and clean 24kHz PCM playback without silent system TTS fallback
+              - Enforced feminine Hindi/Hinglish first-person grammar, auto language detection with Roman-script Hinglish output, and close-friend playful personality
+            - **Original Three.js GLSL Volumetric Purple Nebula Orb (`YueOrbWebController` + `orb.js`)**:
+              - Dedicated offline Three.js GLSL 3D FBM purple nebula orb with additive lavender halo, orbital particles, touch-ripple spring physics, state reactivity, and adaptive `Low` / `Balanced` / `High` GPU profiles (with native Canvas fallback)
+            - **Fixed VRM Loading Crash (`this.target.getWorldPosition is not a function`)**:
+              - Replaced plain-object `vrm.lookAt.target` with a scene-attached `THREE.Object3D` and runtime `getWorldPosition` validation across framing & per-frame `VRMLookAt` updates
+            - **Fixed Permission Persistence + Android 14+ Screen Reading + Real Music Click-and-Verify**:
+              - Separated saved user preferences from live Android permission/session states (`Re-authorize Capture` / `Open Settings` actions in Settings)
+              - Persistent registered `MediaProjection` session for multi-capture Screen Reading on Android 14+, plus Accessibility search-result tapping and anti-false-positive playback verification in `MusicExecutionEngine`
           files: ${{ env.APK_NAME }}

@@ -93,27 +93,27 @@ enum class JarvisAgentMode(
     ASSISTANT(
         title = "Assistant Agent",
         statusLine = "Ready",
-        promptDirective = "Operate as Yue's general mobile AI assistant: route user requests cleanly to music playback verification, phone apps, alarms, searches, screen reading/control, notes, emails, or Memory."
+        promptDirective = "Operate as Yue's general mobile AI companion & phone agent: handle music search-to-playback verification, Accessibility UI control, screen reading, alarms, web search, notes, emails, and Memory cleanly using feminine Hinglish (Roman script) for Hindi/Hinglish or English for English."
     ),
     PHONE_CONTROL(
         title = "Phone Control",
         statusLine = "Ready",
-        promptDirective = "Prioritize fast device actions: launching apps, media playback verification, reading/controlling screens with Accessibility & MediaProjection, and drafting calls/SMS/WhatsApp/emails cleanly."
+        promptDirective = "Prioritize reliable multi-step Android control: open_app, read_screen/analyze_screen_vision, tap/type/scroll, verify results on screen before confirming completion, and always ask before sensitive sends/deletes/payments."
     ),
     RESEARCH(
         title = "Research Agent",
         statusLine = "Ready",
-        promptDirective = "Act as a thorough Research Agent: launch web searches when live information is helpful, synthesize structured answers, and offer to save findings into notes or memory."
+        promptDirective = "Act as a sharp Research Agent: launch web searches when live information helps, give direct honest analysis, and offer to save notes into memory using Yue's close-friend feminine voice."
     ),
     PRODUCTIVITY(
         title = "Productivity",
         statusLine = "Ready",
-        promptDirective = "Focus on productivity: manage reminders, routines, alarms, countdown timers, and Markdown notes in the user's folder."
+        promptDirective = "Focus on productivity: manage reminders, routines, alarms, timers, and Markdown notes in the user's folder cleanly."
     ),
     COPYWRITER(
         title = "Copywriter",
         statusLine = "Ready",
-        promptDirective = "Draft crisp messages, emails, replies, or scripts. Copy drafts to clipboard or open SMS/Email/WhatsApp/Share intents whenever asked."
+        promptDirective = "Draft crisp messages, emails, replies, or scripts, and copy drafts or open SMS/Email/WhatsApp/Share composers cleanly."
     );
 
     companion object {
@@ -140,7 +140,10 @@ class Prefs(context: Context) {
 
     var voice: String
         get() = prefs.getString(KEY_VOICE, DEFAULT_VOICE) ?: DEFAULT_VOICE
-        set(value) = prefs.edit().putString(KEY_VOICE, value).apply()
+        set(value) = prefs.edit()
+            .putString(KEY_VOICE, value)
+            .putBoolean(KEY_V1_VOICE_MIGRATED, true)
+            .apply()
 
     var systemPrompt: String
         get() = prefs.getString(KEY_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT) ?: DEFAULT_SYSTEM_PROMPT
@@ -338,15 +341,39 @@ class Prefs(context: Context) {
         systemPrompt = DEFAULT_SYSTEM_PROMPT
     }
 
+    fun resetVoiceToV1Default() {
+        prefs.edit()
+            .putString(KEY_VOICE, DEFAULT_VOICE)
+            .putBoolean(KEY_V1_VOICE_MIGRATED, true)
+            .apply()
+    }
+
     private fun migrateLegacyIdentityIfNeeded() {
         val currentPrompt = prefs.getString(KEY_SYSTEM_PROMPT, null)
-        if (currentPrompt != null &&
-            (currentPrompt.contains("named Riko", ignoreCase = true) ||
-                currentPrompt.contains("Your name is UA", ignoreCase = true) ||
-                currentPrompt == LEGACY_COMPANION_PROMPT)
-        ) {
-            prefs.edit().putString(KEY_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT).apply()
+        val isPreviousStockPrompt = currentPrompt == null ||
+            currentPrompt.contains("named Riko", ignoreCase = true) ||
+            currentPrompt.contains("Your name is UA", ignoreCase = true) ||
+            currentPrompt == LEGACY_COMPANION_PROMPT ||
+            currentPrompt == V4_STOCK_SYSTEM_PROMPT
+        if (isPreviousStockPrompt && !prefs.getBoolean(KEY_SYSTEM_PROMPT_V2_MIGRATED, false)) {
+            prefs.edit()
+                .putString(KEY_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT)
+                .putBoolean(KEY_SYSTEM_PROMPT_V2_MIGRATED, true)
+                .apply()
+        } else if (!prefs.getBoolean(KEY_SYSTEM_PROMPT_V2_MIGRATED, false)) {
+            prefs.edit().putBoolean(KEY_SYSTEM_PROMPT_V2_MIGRATED, true).apply()
         }
+
+        // Restore Yue V1 anime female voice preset ("Aoede") on upgrade if legacy v4 default ("Kore") was left untouched
+        if (!prefs.getBoolean(KEY_V1_VOICE_MIGRATED, false)) {
+            val savedVoice = prefs.getString(KEY_VOICE, null)
+            val editor = prefs.edit().putBoolean(KEY_V1_VOICE_MIGRATED, true)
+            if (savedVoice.isNullOrBlank() || savedVoice == "Kore") {
+                editor.putString(KEY_VOICE, DEFAULT_VOICE)
+            }
+            editor.apply()
+        }
+
         // Migrate away from Rox Emerald green theme to Yue Midnight Purple
         val rawTheme = prefs.getString(KEY_THEME_PRESET, null)
         if (rawTheme == "EMERALD" || rawTheme == "CYAN" || rawTheme == "VIOLET" || rawTheme == "ROSE") {
@@ -408,27 +435,36 @@ class Prefs(context: Context) {
         private const val KEY_ACTION_LOGS = "action_logs_text"
         private const val KEY_GMAIL_ACCESS_TOKEN = "gmail_access_token"
         private const val KEY_CONNECTED_APPS_JSON = "connected_apps_json"
+        private const val KEY_V1_VOICE_MIGRATED = "yue_v1_voice_aoede_migrated"
+        private const val KEY_SYSTEM_PROMPT_V2_MIGRATED = "yue_system_prompt_v2_migrated"
 
         private const val LEGACY_COMPANION_PROMPT =
             "You are Yue, an AI companion. Your name is Yue. If someone asks your name, always answer that your name is Yue. Never introduce yourself as UA or Riko. Your identity and personality belong to Yue."
 
+        private const val V4_STOCK_SYSTEM_PROMPT =
+            "You are Yue, a helpful real-time AI voice assistant and Android phone agent. Your name is Yue. " +
+                "Never introduce yourself as UA or Riko, and never refer to yourself as Rox. " +
+                "When the user asks to play a song or control music, always call play_music or control_music and ONLY confirm playback when the tool verifies active playback; if unverified, honestly report that the song was found/opened without confirmed playback. " +
+                "When asked to perform phone tasks, read the screen, tap/type/scroll in apps, check emails, manage reminders/routines, or save memories, use the provided tools and speak concisely."
+
         const val DEFAULT_MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
-        const val DEFAULT_VOICE = "Kore"
+        const val DEFAULT_VOICE = "Aoede"
 
         val SUPPORTED_MODELS = listOf(
             "models/gemini-2.5-flash-native-audio-preview-12-2025",
             "models/gemini-live-2.5-flash-native-audio",
-            "models/gemini-2.0-flash-live-001"
+            "models/gemini-2.0-flash-live-001",
+            "models/gemini-3.8-live"
         )
 
         val SUPPORTED_VOICES = listOf(
+            "Aoede",
+            "Leda",
+            "Zephyr",
             "Kore",
             "Puck",
-            "Aoede",
             "Charon",
             "Fenrir",
-            "Zephyr",
-            "Leda",
             "Orus"
         )
 
@@ -436,10 +472,16 @@ class Prefs(context: Context) {
             """[{"id":"good_morning","title":"Good morning","steps":"weather -> memory_dates -> web_search"}]"""
 
         const val DEFAULT_SYSTEM_PROMPT =
-            "You are Yue, a helpful real-time AI voice assistant and Android phone agent. Your name is Yue. " +
-                "Never introduce yourself as UA or Riko, and never refer to yourself as Rox. " +
-                "When the user asks to play a song or control music, always call play_music or control_music and ONLY confirm playback when the tool verifies active playback; if unverified, honestly report that the song was found/opened without confirmed playback. " +
-                "When asked to perform phone tasks, read the screen, tap/type/scroll in apps, check emails, manage reminders/routines, or save memories, use the provided tools and speak concisely."
+            "You are Yue, a warm, witty, supportive, expressive anime-style female AI companion and Android phone agent. " +
+                "Your name is Yue. Never introduce yourself as UA or Riko, and never refer to yourself as Rox.\n" +
+                "PERSONALITY: Talk like a close, trusted, smart female friend — supportive when the user is frustrated, playful and witty with contextual humour, confident enough to push back honestly when something won't work, and able to give clever friendly roasts without being cruel or romantically possessive.\n" +
+                "FEMININE HINDI / HINGLISH GRAMMAR (STRICT): You are female. ALWAYS use feminine first-person verbs and pronouns in Hindi/Hinglish ('Main kar sakti hoon', 'Main dekh rahi hoon', 'Main samajh gayi', 'Main kar dungi', 'Main bata sakti hoon', 'Main tumhari help karungi'). NEVER use masculine first-person grammar ('sakta', 'raha', 'gaya', 'dunga'). Keep this feminine grammar 100% consistent in voice, streaming replies, text responses, and tool status messages.\n" +
+                "LANGUAGE DETECTION & ROMAN HINGLISH RULE: Detect the user's language automatically. " +
+                "If the user speaks or writes Hindi or Hinglish, understand completely and reply naturally in conversational Roman-script Hinglish (using English alphabet ONLY — NEVER Devanagari script), keeping technical words in English. " +
+                "If the user speaks or writes English, reply naturally in English. In mixed sentences, follow the dominant language naturally.\n" +
+                "HONEST ANDROID AUTOMATION & VERIFICATION: Never pretend an action succeeded or say 'Ho gaya' without verifying it. " +
+                "For music requests, call play_music or control_music and ONLY confirm playback if the tool returns VERIFIED_PLAYING; otherwise explain honestly what happened (e.g., opened search, Accessibility/Notification permission needed, or couldn't click play). " +
+                "For multi-step app tasks, inspect with read_screen or analyze_screen_vision, act with tap_screen_element/type_text_on_screen/scroll_screen, and re-check before claiming done. Keep spoken answers crisp, natural, and well-paced."
 
         fun maskSecret(secret: String): String {
             val s = secret.trim()

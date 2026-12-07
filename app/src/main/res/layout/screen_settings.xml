@@ -122,6 +122,15 @@
                     android:textColor="@color/text_primary"
                     android:textSize="12.5sp" />
 
+                <TextView
+                    android:id="@+id/tvSetHeyYueStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:text="Status: Off"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/swSetBackgroundAssistant"
                     android:layout_width="match_parent"
@@ -173,6 +182,36 @@
                     android:textColor="@color/text_primary"
                     android:textSize="12.5sp" />
 
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvSetScreenReadingStatus"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Status: Off"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnSetReauthScreenReading"
+                        style="?android:attr/borderlessButtonStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:background="@drawable/bg_yue_btn_violet"
+                        android:paddingHorizontal="10dp"
+                        android:text="Re-authorize Capture"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="10.5sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/swSetScreenControl"
                     android:layout_width="match_parent"
@@ -181,6 +220,36 @@
                     android:textColor="@color/text_primary"
                     android:textSize="12.5sp" />
 
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvSetScreenControlStatus"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Status: Off"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnSetOpenAccessibility"
+                        style="?android:attr/borderlessButtonStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:background="@drawable/bg_yue_glass_pill"
+                        android:paddingHorizontal="10dp"
+                        android:text="Open Settings"
+                        android:textAllCaps="false"
+                        android:textColor="@color/accent_lavender"
+                        android:textSize="10.5sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/swSetNotifAccess"
                     android:layout_width="match_parent"
@@ -188,6 +257,15 @@
                     android:text="Notification Access &amp; Music Verification"
                     android:textColor="@color/text_primary"
                     android:textSize="12.5sp" />
+
+                <TextView
+                    android:id="@+id/tvSetNotifStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:text="Status: Off (optional for song metadata verification)"
+                    android:textColor="@color/text_muted"
+                    android:textSize="11sp" />
 
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/swSetCallAssistant"

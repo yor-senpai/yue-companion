@@ -12,16 +12,18 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.util.Locale
 
 /**
- * Autonomous Android Accessibility Agent ("app me jake khud kre") allowing Yue
- * to inspect active app screens, tap buttons/chats, type into fields, scroll, and navigate.
+ * Autonomous Android Accessibility Agent allowing Yue to inspect visible UI trees,
+ * tap exact controls or search results, scroll, type, and verify automation outcomes.
  */
 class YueAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        onConnectionChanged?.invoke(true)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -33,16 +35,27 @@ class YueAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        if (instance === this) instance = null
+        if (instance === this) {
+            instance = null
+            onConnectionChanged?.invoke(false)
+        }
         super.onDestroy()
+    }
+
+    fun getForegroundPackage(): String? {
+        return try {
+            rootInActiveWindow?.packageName?.toString()
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun inspectScreenSummary(): String {
         val root = rootInActiveWindow ?: return "No active app window visible to Accessibility."
         val pkg = root.packageName?.toString() ?: "unknown"
         val items = mutableListOf<String>()
-        collectScreenNodes(root, items, maxItems = 45)
-        root.recycle()
+        collectScreenNodes(root, items, maxItems = 50)
+        safeRecycle(root)
 
         if (items.isEmpty()) {
             return "Active app: $pkg (no interactive text/controls exposed)."
@@ -53,7 +66,150 @@ class YueAccessibilityService : AccessibilityService() {
             for ((idx, line) in items.withIndex()) {
                 appendLine("${idx + 1}. $line")
             }
-        }.take(3000)
+        }.take(3400)
+    }
+
+    /**
+     * Checks whether the foreground app clearly exposes an active Pause/Playing indicator
+     * (used as secondary signal when Notification Listener isn't enabled).
+     */
+    fun hasVisiblePlaybackPauseControl(expectedTitle: String = ""): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val nodes = collectUniqueNodes(root)
+        val normTitle = expectedTitle.trim().lowercase(Locale.US)
+        var sawPause = false
+        var sawTitle = normTitle.isBlank()
+        for (n in nodes) {
+            val t = n.text?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
+            val d = n.contentDescription?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
+            val id = n.viewIdResourceName?.substringAfterLast('/')?.lowercase(Locale.US).orEmpty()
+            if (d == "pause" || d.startsWith("pause ") || t == "pause" || id.contains("pause")) {
+                sawPause = true
+            }
+            if (normTitle.isNotBlank() && (t.contains(normTitle) || d.contains(normTitle))) {
+                sawTitle = true
+            }
+        }
+        recycleAll(nodes)
+        return sawPause && sawTitle
+    }
+
+    /**
+     * Smart selector for music search pages (Spotify, YouTube Music, YouTube, Apple Music, etc.):
+     * finds the actual clickable track/song row or Play button rather than tapping Search bars or nav tabs.
+     */
+    fun clickMusicSearchResult(
+        songTitle: String,
+        artist: String = "",
+        expectedPackage: String? = null
+    ): Pair<Boolean, String> {
+        if (automationCancelled) return false to "Screen automation stopped by user."
+        val root = rootInActiveWindow ?: return false to "No active window visible"
+        val fgPkg = root.packageName?.toString().orEmpty()
+        if (!expectedPackage.isNullOrBlank() &&
+            fgPkg.isNotBlank() &&
+            !fgPkg.equals(expectedPackage, ignoreCase = true)
+        ) {
+            // Allow YouTube if YT Music redirected or chooser opened, otherwise still try clicking on visible player
+            val bothMusic = fgPkg.contains("music", true) || fgPkg.contains("spotify", true) || fgPkg.contains("youtube", true)
+            if (!bothMusic) {
+                safeRecycle(root)
+                return false to "Expected $expectedPackage in foreground but active app is $fgPkg"
+            }
+        }
+
+        val screenH = resources.displayMetrics.heightPixels
+        val nodes = collectUniqueNodes(root)
+        val cleanTitle = songTitle.trim().lowercase(Locale.US)
+        val cleanArtist = artist.trim().lowercase(Locale.US)
+        val titleWords = cleanTitle.split(Regex("\\s+")).filter { it.length >= 2 }
+
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestScore = Int.MIN_VALUE
+        var bestLabel = ""
+
+        val navIgnore = setOf(
+            "home", "search", "your library", "library", "explore", "samples",
+            "shorts", "subscriptions", "premium", "create", "back", "clear", "voice search",
+            "filters", "more options", "account"
+        )
+
+        for (n in nodes) {
+            if (n.isEditable) continue
+            val rect = Rect()
+            n.getBoundsInScreen(rect)
+            if (rect.width() < 24 || rect.height() < 24) continue
+            // Skip bottom nav bar
+            if (rect.top > (screenH * 0.89).toInt()) continue
+
+            val ownText = n.text?.toString()?.trim().orEmpty()
+            val ownDesc = n.contentDescription?.toString()?.trim().orEmpty()
+            val childText = buildSubtreeLabel(n)
+            val combined = "$ownText $ownDesc $childText".trim().lowercase(Locale.US)
+            if (combined.isBlank()) continue
+
+            val ownLow = ownText.lowercase(Locale.US)
+            val descLow = ownDesc.lowercase(Locale.US)
+            if (navIgnore.contains(ownLow) || navIgnore.contains(descLow)) continue
+            // Skip top search bar box
+            if (rect.top < (screenH * 0.14).toInt() && (combined.contains("search") && !combined.contains("top result"))) {
+                continue
+            }
+
+            var score = 0
+            val clickableTarget = findClickableAncestor(n) != null
+            if (clickableTarget || n.isClickable) score += 25 else continue
+
+            if (cleanTitle.isNotBlank() && combined.contains(cleanTitle)) {
+                score += 110
+            } else if (titleWords.isNotEmpty()) {
+                val hits = titleWords.count { combined.contains(it) }
+                if (hits == titleWords.size) score += 85
+                else if (hits > 0 && hits * 2 >= titleWords.size) score += 45
+            }
+
+            if (cleanArtist.isNotBlank() && combined.contains(cleanArtist)) {
+                score += 50
+            }
+            if (descLow == "play" || ownLow == "play" || descLow.startsWith("play ")) {
+                if (!descLow.contains("playlist") && !descLow.contains("play next")) {
+                    score += 65
+                }
+            }
+            if (combined.contains("song") || combined.contains("top result") || combined.contains("track")) {
+                score += 18
+            }
+            if (rect.top in (screenH * 0.16).toInt()..(screenH * 0.72).toInt()) {
+                score += 12
+            }
+
+            if (score > bestScore && score >= 60) {
+                bestScore = score
+                bestNode = n
+                bestLabel = combined.take(65)
+            }
+        }
+
+        if (bestNode == null) {
+            recycleAll(nodes)
+            return false to "No matching clickable track row or Play button for '$songTitle' in $fgPkg"
+        }
+
+        val clickable = findClickableAncestor(bestNode) ?: bestNode
+        var clicked = clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!clicked) {
+            val rect = Rect()
+            bestNode.getBoundsInScreen(rect)
+            if (rect.width() > 0 && rect.height() > 0) {
+                clicked = tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
+            }
+        }
+        recycleAll(nodes)
+        return if (clicked) {
+            true to "Tapped result '$bestLabel' in $fgPkg"
+        } else {
+            false to "Found '$bestLabel' but click action was rejected"
+        }
     }
 
     fun clickByTarget(query: String): Pair<Boolean, String> {
@@ -62,12 +218,11 @@ class YueAccessibilityService : AccessibilityService() {
         if (clean.isBlank()) return false to "Empty target query"
         val root = rootInActiveWindow ?: return false to "No active window"
 
-        val candidates = mutableListOf<AccessibilityNodeInfo>()
-        collectAllNodes(root, candidates)
-
+        val candidates = collectUniqueNodes(root)
         var chosen: AccessibilityNodeInfo? = null
-        // 1. Exact text or contentDescription match
+        // 1. Exact text or contentDescription match (prefer non-editable)
         for (n in candidates) {
+            if (n.isEditable) continue
             val t = n.text?.toString()?.trim().orEmpty()
             val d = n.contentDescription?.toString()?.trim().orEmpty()
             if (t.equals(clean, ignoreCase = true) || d.equals(clean, ignoreCase = true)) {
@@ -78,6 +233,7 @@ class YueAccessibilityService : AccessibilityService() {
         // 2. Partial contains match
         if (chosen == null) {
             for (n in candidates) {
+                if (n.isEditable && clean.length > 3) continue
                 val t = n.text?.toString()?.trim().orEmpty()
                 val d = n.contentDescription?.toString()?.trim().orEmpty()
                 val id = n.viewIdResourceName?.substringAfterLast('/').orEmpty()
@@ -92,17 +248,11 @@ class YueAccessibilityService : AccessibilityService() {
         }
 
         if (chosen == null) {
-            candidates.forEach { it.recycle() }
+            recycleAll(candidates)
             return false to "No UI element matching '$clean' found on screen."
         }
 
-        var clickable: AccessibilityNodeInfo? = chosen
-        var hops = 0
-        while (clickable != null && !clickable.isClickable && hops < 4) {
-            clickable = clickable.parent
-            hops++
-        }
-
+        val clickable = findClickableAncestor(chosen)
         var clicked = clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
         if (!clicked) {
             val rect = Rect()
@@ -112,14 +262,7 @@ class YueAccessibilityService : AccessibilityService() {
             }
         }
 
-        candidates.forEach {
-            if (it !== chosen && it !== clickable) {
-                try {
-                    it.recycle()
-                } catch (_: Exception) {
-                }
-            }
-        }
+        recycleAll(candidates)
         return if (clicked) {
             true to "Tapped '$clean' on screen."
         } else {
@@ -137,8 +280,7 @@ class YueAccessibilityService : AccessibilityService() {
 
     fun typeIntoField(fieldHint: String, text: String): Pair<Boolean, String> {
         val root = rootInActiveWindow ?: return false to "No active window"
-        val nodes = mutableListOf<AccessibilityNodeInfo>()
-        collectAllNodes(root, nodes)
+        val nodes = collectUniqueNodes(root)
 
         val editableNodes = nodes.filter { it.isEditable }
         val target = if (fieldHint.isNotBlank()) {
@@ -155,7 +297,7 @@ class YueAccessibilityService : AccessibilityService() {
         }
 
         if (target == null) {
-            nodes.forEach { it.recycle() }
+            recycleAll(nodes)
             return false to "No editable input field found on screen."
         }
 
@@ -167,14 +309,7 @@ class YueAccessibilityService : AccessibilityService() {
         if (ok && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
         }
-        nodes.forEach {
-            if (it !== target) {
-                try {
-                    it.recycle()
-                } catch (_: Exception) {
-                }
-            }
-        }
+        recycleAll(nodes)
         return if (ok) {
             true to "Typed text into field (${text.take(40)})."
         } else {
@@ -183,7 +318,7 @@ class YueAccessibilityService : AccessibilityService() {
     }
 
     fun scrollScreen(direction: String): Pair<Boolean, String> {
-        val dir = direction.trim().lowercase()
+        val dir = direction.trim().lowercase(Locale.US)
         val metrics = resources.displayMetrics
         val w = metrics.widthPixels.toFloat()
         val h = metrics.heightPixels.toFloat()
@@ -216,7 +351,7 @@ class YueAccessibilityService : AccessibilityService() {
     }
 
     fun performSystemAction(action: String): Pair<Boolean, String> {
-        val code = when (action.trim().lowercase()) {
+        val code = when (action.trim().lowercase(Locale.US)) {
             "back" -> GLOBAL_ACTION_BACK
             "home" -> GLOBAL_ACTION_HOME
             "recents" -> GLOBAL_ACTION_RECENTS
@@ -226,6 +361,34 @@ class YueAccessibilityService : AccessibilityService() {
         }
         val ok = performGlobalAction(code)
         return if (ok) true to "Executed system action: $action" else false to "Action $action failed"
+    }
+
+    private fun findClickableAncestor(start: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var cur: AccessibilityNodeInfo? = start
+        var hops = 0
+        while (cur != null && hops < 5) {
+            if (cur.isClickable) return cur
+            cur = cur.parent
+            hops++
+        }
+        return null
+    }
+
+    private fun buildSubtreeLabel(node: AccessibilityNodeInfo, depth: Int = 0): String {
+        if (depth > 2) return ""
+        val sb = StringBuilder()
+        for (i in 0 until minOf(node.childCount, 6)) {
+            val ch = node.getChild(i) ?: continue
+            val t = ch.text?.toString()?.trim().orEmpty()
+            val d = ch.contentDescription?.toString()?.trim().orEmpty()
+            if (t.isNotBlank()) sb.append(t).append(' ')
+            if (d.isNotBlank()) sb.append(d).append(' ')
+            if (depth < 2 && sb.length < 100) {
+                val inner = buildSubtreeLabel(ch, depth + 1)
+                if (inner.isNotBlank()) sb.append(inner).append(' ')
+            }
+        }
+        return sb.toString().trim()
     }
 
     private fun collectScreenNodes(
@@ -262,11 +425,36 @@ class YueAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun collectAllNodes(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
-        out.add(node)
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            collectAllNodes(child, out)
+    private fun collectUniqueNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val result = mutableListOf<AccessibilityNodeInfo>()
+        val seenIds = HashSet<Int>()
+        fun walk(node: AccessibilityNodeInfo) {
+            val id = System.identityHashCode(node)
+            if (seenIds.add(id)) {
+                result.add(node)
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i) ?: continue
+                    walk(child)
+                }
+            }
+        }
+        walk(root)
+        return result
+    }
+
+    private fun safeRecycle(node: AccessibilityNodeInfo?) {
+        if (node == null || Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        try {
+            @Suppress("DEPRECATION")
+            node.recycle()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun recycleAll(nodes: List<AccessibilityNodeInfo>) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        for (n in nodes) {
+            safeRecycle(n)
         }
     }
 
@@ -285,6 +473,9 @@ class YueAccessibilityService : AccessibilityService() {
 
         @Volatile
         var onAutomationStateChanged: ((Boolean, String) -> Unit)? = null
+
+        @Volatile
+        var onConnectionChanged: ((Boolean) -> Unit)? = null
 
         fun notifyStep(step: String) {
             automationCancelled = false

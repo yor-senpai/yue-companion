@@ -26,9 +26,16 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
+enum class ScreenReadingSessionState {
+    OFF,
+    PERMISSION_REQUIRED_AFTER_RESTART,
+    SESSION_ACTIVE
+}
+
 /**
  * User-authorized Screen Capture + OCR / Gemini Vision screen understanding manager.
- * Requires explicit Android MediaProjection user consent and foreground service.
+ * Properly retains a single registered MediaProjection session for Android 14+ compatibility
+ * without misusing one-shot resultData tokens across multiple captures.
  */
 object ScreenCaptureManager {
 
@@ -37,46 +44,196 @@ object ScreenCaptureManager {
         .readTimeout(18, TimeUnit.SECONDS)
         .build()
 
+    private val projectionLock = Any()
+
     @Volatile
     private var consentResultCode: Int = Activity.RESULT_CANCELED
 
     @Volatile
     private var consentDataIntent: Intent? = null
 
-    val hasConsent: Boolean
-        get() = consentResultCode == Activity.RESULT_OK && consentDataIntent != null
+    @Volatile
+    private var activeProjection: MediaProjection? = null
 
-    fun saveConsent(resultCode: Int, data: Intent?) {
-        if (resultCode == Activity.RESULT_OK && data != null) {
-            consentResultCode = resultCode
-            consentDataIntent = Intent(data)
+    @Volatile
+    private var activeProjectionCallback: MediaProjection.Callback? = null
+
+    @Volatile
+    private var lastCaptureError: String = ""
+
+    @Volatile
+    var onSessionStateChanged: ((Boolean) -> Unit)? = null
+
+    val hasConsent: Boolean
+        get() = activeProjection != null || (consentResultCode == Activity.RESULT_OK && consentDataIntent != null)
+
+    fun hasActiveSession(): Boolean = activeProjection != null || hasConsent
+
+    fun sessionState(prefs: Prefs): ScreenReadingSessionState {
+        return when {
+            !prefs.screenReadingEnabled -> ScreenReadingSessionState.OFF
+            hasActiveSession() -> ScreenReadingSessionState.SESSION_ACTIVE
+            else -> ScreenReadingSessionState.PERMISSION_REQUIRED_AFTER_RESTART
         }
     }
 
+    fun saveConsent(resultCode: Int, data: Intent?) {
+        if (resultCode == Activity.RESULT_OK && data != null) {
+            synchronized(projectionLock) {
+                stopProjectionLocked()
+                consentResultCode = resultCode
+                consentDataIntent = Intent(data)
+                lastCaptureError = ""
+            }
+            onSessionStateChanged?.invoke(true)
+        }
+    }
+
+    /**
+     * Promotes pending MediaProjection consent into a registered persistent session once the
+     * FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION service is active. Required for Android 14+.
+     */
+    fun activateSessionAsync(
+        context: Context,
+        resultCode: Int,
+        data: Intent?,
+        onDone: (Boolean, String?) -> Unit
+    ) {
+        saveConsent(resultCode, data)
+        Thread {
+            val fgsOk = YueAgentForegroundService.startForProjectionAndWait(context, 1800L)
+            if (!fgsOk) {
+                onDone(false, "Foreground service for Screen Reading did not start in time.")
+                return@Thread
+            }
+            val proj = ensureActiveProjection(context)
+            if (proj != null) {
+                onSessionStateChanged?.invoke(true)
+                onDone(true, null)
+            } else {
+                onSessionStateChanged?.invoke(false)
+                onDone(false, lastCaptureError.ifBlank { "Unable to initialize MediaProjection session." })
+            }
+        }.start()
+    }
+
     fun clearConsent() {
-        consentResultCode = Activity.RESULT_CANCELED
-        consentDataIntent = null
+        stopProjectionSession()
+    }
+
+    fun stopProjectionSession() {
+        val hadSession: Boolean
+        synchronized(projectionLock) {
+            hadSession = activeProjection != null || consentDataIntent != null
+            consentResultCode = Activity.RESULT_CANCELED
+            consentDataIntent = null
+            stopProjectionLocked()
+        }
+        if (hadSession) {
+            onSessionStateChanged?.invoke(false)
+        }
+    }
+
+    private fun stopProjectionLocked() {
+        val proj = activeProjection
+        val cb = activeProjectionCallback
+        activeProjection = null
+        activeProjectionCallback = null
+        if (proj != null) {
+            if (cb != null) {
+                try {
+                    proj.unregisterCallback(cb)
+                } catch (_: Exception) {
+                }
+            }
+            try {
+                proj.stop()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun ensureActiveProjection(context: Context): MediaProjection? {
+        synchronized(projectionLock) {
+            activeProjection?.let { return it }
+            val code = consentResultCode
+            val data = consentDataIntent ?: return null
+            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                ?: return null
+            if (!YueAgentForegroundService.isProjectionForegroundActive) {
+                if (!YueAgentForegroundService.startForProjectionAndWait(context, 1600L)) {
+                    lastCaptureError = "Screen Reading foreground service is not active."
+                    return null
+                }
+            }
+            return try {
+                val proj = mpm.getMediaProjection(code, Intent(data)) ?: return null
+                // Consume single-use consent intent once converted into active MediaProjection
+                consentResultCode = Activity.RESULT_CANCELED
+                consentDataIntent = null
+
+                val cb = object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        synchronized(projectionLock) {
+                            if (activeProjection === proj) {
+                                activeProjection = null
+                                activeProjectionCallback = null
+                            }
+                            consentResultCode = Activity.RESULT_CANCELED
+                            consentDataIntent = null
+                        }
+                        onSessionStateChanged?.invoke(false)
+                    }
+                }
+                proj.registerCallback(cb, Handler(Looper.getMainLooper()))
+                activeProjection = proj
+                activeProjectionCallback = cb
+                lastCaptureError = ""
+                proj
+            } catch (e: Exception) {
+                lastCaptureError = e.message ?: "MediaProjection init failed"
+                consentResultCode = Activity.RESULT_CANCELED
+                consentDataIntent = null
+                null
+            }
+        }
     }
 
     fun captureAndAnalyze(context: Context, prefs: Prefs, question: String): AgentActionResult {
-        val accTree = YueAccessibilityService.instance?.inspectScreenSummary()
-        val canProject = hasConsent && prefs.screenReadingEnabled && YueAgentForegroundService.isRunning
+        val accEnabled = YueAccessibilityService.isEnabled(context)
+        val accSvc = YueAccessibilityService.instance
+        val accTree = accSvc?.inspectScreenSummary()
+        val state = sessionState(prefs)
 
-        if (!canProject) {
+        if (state != ScreenReadingSessionState.SESSION_ACTIVE) {
+            val diagNote = when {
+                !prefs.screenReadingEnabled && accTree.isNullOrBlank() ->
+                    "Screen Reading is Off in Settings."
+                prefs.screenReadingEnabled && !hasActiveSession() ->
+                    "Screen Reading preference is saved ON, but Android requires fresh Screen Capture authorization after app restart. Open Settings -> tap 'Re-authorize Screen Capture'."
+                else -> "Screen Capture session inactive."
+            }
             if (!accTree.isNullOrBlank()) {
-                prefs.appendActionLog("Screen Read", "Inspected via Accessibility tree")
+                prefs.appendActionLog("Screen Read", "Accessibility UI tree")
                 return AgentActionResult(
                     success = true,
                     orbNodeKey = "APPS",
                     badgeText = "Screen Read (UI Tree)",
-                    toolResponse = "Accessibility UI inspection (grant Screen Reading toggle for full visual OCR screenshot):\n$accTree"
+                    toolResponse = "$diagNote\n\nLive Accessibility UI inspection:\n$accTree"
                 )
+            }
+            val accHint = if (accEnabled && accSvc == null) {
+                " Accessibility permission is enabled in Android but service binding is waiting — re-open Settings if unresponsive."
+            } else if (!accEnabled) {
+                " Screen Control (Accessibility) is also Off."
+            } else {
+                ""
             }
             return AgentActionResult(
                 success = false,
                 orbNodeKey = "APPS",
-                badgeText = "Screen Reading Off",
-                toolResponse = "Screen Reading permission is not granted yet. Ask the user to enable 'Screen reading' in the top-right Settings menu or grant Accessibility Screen Control."
+                badgeText = if (prefs.screenReadingEnabled) "Re-auth Needed" else "Screen Reading Off",
+                toolResponse = "$diagNote$accHint Never pretend you can see the screen when both Screen Reading and Accessibility UI access are unavailable."
             )
         }
 
@@ -87,14 +244,14 @@ object ScreenCaptureManager {
                     success = true,
                     orbNodeKey = "APPS",
                     badgeText = "UI Tree fallback",
-                    toolResponse = "MediaProjection frame timed out; Accessibility UI elements:\n$accTree"
+                    toolResponse = "MediaProjection capture failed (${lastCaptureError.ifBlank { "re-authorize in Settings" }}); fallback Accessibility UI elements:\n$accTree"
                 )
             }
             return AgentActionResult(
                 success = false,
                 orbNodeKey = "APPS",
                 badgeText = "Capture failed",
-                toolResponse = "Could not capture screen frame. User may need to re-authorize Screen reading in Settings."
+                toolResponse = "Could not capture screen frame (${lastCaptureError.ifBlank { "session ended" }}). Ask the user to tap 'Re-authorize Screen Capture' in Settings."
             )
         }
 
@@ -109,8 +266,7 @@ object ScreenCaptureManager {
     }
 
     private fun captureSingleScreenJpeg(context: Context): ByteArray? {
-        val data = consentDataIntent ?: return null
-        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager ?: return null
+        val projection = ensureActiveProjection(context) ?: return null
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
         val metrics = DisplayMetrics()
@@ -121,14 +277,12 @@ object ScreenCaptureManager {
         val height = (metrics.heightPixels * scale).toInt().coerceAtLeast(640)
         val density = metrics.densityDpi
 
-        var projection: MediaProjection? = null
         var reader: ImageReader? = null
         var vDisplay: VirtualDisplay? = null
         val outRef = AtomicReference<ByteArray?>(null)
         val latch = CountDownLatch(1)
 
         try {
-            projection = mpm.getMediaProjection(consentResultCode, Intent(data)) ?: return null
             reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
             reader.setOnImageAvailableListener({ r ->
                 if (outRef.get() != null) return@setOnImageAvailableListener
@@ -154,10 +308,11 @@ object ScreenCaptureManager {
                     bmp.recycle()
 
                     val baos = ByteArrayOutputStream()
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 76, baos)
+                    cropped.compress(Bitmap.CompressFormat.JPEG, 78, baos)
                     cropped.recycle()
                     outRef.set(baos.toByteArray())
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    lastCaptureError = e.message ?: "Image decode failed"
                 } finally {
                     image.close()
                     latch.countDown()
@@ -172,10 +327,12 @@ object ScreenCaptureManager {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 reader.surface,
                 null,
-                null
+                Handler(Looper.getMainLooper())
             )
             latch.await(2600L, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastCaptureError = e.message ?: "VirtualDisplay failed"
+            stopProjectionSession()
             return null
         } finally {
             try {
@@ -186,10 +343,7 @@ object ScreenCaptureManager {
                 reader?.close()
             } catch (_: Exception) {
             }
-            try {
-                projection?.stop()
-            } catch (_: Exception) {
-            }
+            // Do NOT stop activeProjection after 1 screenshot so repeat Screen Reading works!
         }
         return outRef.get()
     }
@@ -207,7 +361,7 @@ object ScreenCaptureManager {
             val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
             val prompt = buildString {
                 appendLine("Analyze this Android phone screenshot accurately.")
-                appendLine("1. Extract key visible text (OCR) and describe the open app & clickable UI controls.")
+                appendLine("1. Extract key visible text (OCR), identify the current open app, and list clickable buttons/results.")
                 if (question.isNotBlank()) {
                     appendLine("2. Directly answer the user's question: $question")
                 }

@@ -450,10 +450,9 @@ class VoiceSessionManager(
     private fun handleUserSpeechEnded() {
         synchronized(stateLock) {
             if (!liveSessionActive || userCancelled) return
-            if (liveClient.isReady) {
-                liveClient.sendAudioStreamEnd()
-            }
-            if (currentState == VoiceSessionState.USER_SPEAKING || currentState == VoiceSessionState.LISTENING) {
+            // Keep V1 continuous audio streaming unbroken across pauses so Gemini server VAD never truncates utterances;
+            // only transition UI/state cleanly to PROCESSING while waiting for model response.
+            if (currentState == VoiceSessionState.USER_SPEAKING) {
                 transitionLocked(VoiceSessionState.PROCESSING, null)
             }
         }

@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/viewer.js --bundle --minify --format=iife --outfile=../app/src/main/assets/web/viewer.bundle.js"
+    "build:viewer": "esbuild src/viewer.js --bundle --minify --format=iife --outfile=../app/src/main/assets/web/viewer.bundle.js",
+    "build:orb": "esbuild src/orb.js --bundle --minify --format=iife --outfile=../app/src/main/assets/web/orb.bundle.js",
+    "build": "pnpm run build:viewer && pnpm run build:orb"
   },
   "dependencies": {
     "@pixiv/three-vrm": "3.4.1",

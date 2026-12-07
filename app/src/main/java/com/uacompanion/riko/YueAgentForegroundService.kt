@@ -1,5 +1,6 @@
 package com.uacompanion.riko
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,15 +8,18 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Foreground service required by Android 10–14+ for user-authorized MediaProjection
- * screen capture and optional Hey Yue / Background Assistant mode.
+ * screen capture and optional Hey Yue / Live Voice continuity.
  */
 class YueAgentForegroundService : Service() {
 
@@ -24,43 +28,89 @@ class YueAgentForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                ScreenCaptureManager.clearConsent()
+                ScreenCaptureManager.stopProjectionSession()
                 YueAccessibilityService.stopAutomation()
+                isProjectionForegroundActive = false
+                isAssistantForegroundActive = false
                 isRunning = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_START_PROJECTION, ACTION_START_ASSISTANT -> {
-                ensureChannel()
-                val title = if (intent.action == ACTION_START_PROJECTION) {
-                    "Yue Screen Reading Ready"
-                } else {
-                    "Yue Live Assistant Active"
+            ACTION_STOP_PROJECTION -> {
+                ScreenCaptureManager.stopProjectionSession()
+                isProjectionForegroundActive = false
+                if (!isAssistantForegroundActive) {
+                    isRunning = false
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    return START_NOT_STICKY
                 }
-                val notification = buildNotification(title)
-                val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    if (intent.action == ACTION_START_PROJECTION) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                    } else {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                    }
-                } else {
-                    0
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(NOTIFICATION_ID, notification, fgsType)
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
-                }
-                isRunning = true
+                promoteForeground()
+            }
+            ACTION_START_PROJECTION -> {
+                isProjectionForegroundActive = true
+                promoteForeground()
+                projectionReadyLatch?.countDown()
+            }
+            ACTION_START_ASSISTANT -> {
+                isAssistantForegroundActive = true
+                promoteForeground()
             }
         }
         return START_STICKY
     }
 
+    private fun promoteForeground() {
+        ensureChannel()
+        val title = when {
+            isProjectionForegroundActive && isAssistantForegroundActive -> "Yue Screen & Voice Ready"
+            isProjectionForegroundActive -> "Yue Screen Reading Active"
+            else -> "Yue Live Assistant Active"
+        }
+        val notification = buildNotification(title)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var fgsType = 0
+            val micGranted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (isProjectionForegroundActive) {
+                fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            }
+            if ((isAssistantForegroundActive && micGranted) || fgsType == 0) {
+                if (micGranted) {
+                    fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
+            }
+            try {
+                if (fgsType != 0) {
+                    startForeground(NOTIFICATION_ID, notification, fgsType)
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+            } catch (_: Exception) {
+                if (isProjectionForegroundActive) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+            }
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        isRunning = true
+    }
+
     override fun onDestroy() {
         isRunning = false
+        isProjectionForegroundActive = false
+        isAssistantForegroundActive = false
+        ScreenCaptureManager.stopProjectionSession()
         super.onDestroy()
     }
 
@@ -116,6 +166,7 @@ class YueAgentForegroundService : Service() {
         const val CHANNEL_ID = "yue_agent_service_channel"
         const val NOTIFICATION_ID = 4102
         const val ACTION_START_PROJECTION = "com.uacompanion.riko.ACTION_START_PROJECTION"
+        const val ACTION_STOP_PROJECTION = "com.uacompanion.riko.ACTION_STOP_PROJECTION"
         const val ACTION_START_ASSISTANT = "com.uacompanion.riko.ACTION_START_ASSISTANT"
         const val ACTION_STOP = "com.uacompanion.riko.ACTION_STOP"
 
@@ -123,11 +174,52 @@ class YueAgentForegroundService : Service() {
         var isRunning: Boolean = false
             private set
 
+        @Volatile
+        var isProjectionForegroundActive: Boolean = false
+            private set
+
+        @Volatile
+        var isAssistantForegroundActive: Boolean = false
+            private set
+
+        @Volatile
+        private var projectionReadyLatch: CountDownLatch? = null
+
         fun startForProjection(context: Context) {
+            if (!isProjectionForegroundActive) {
+                projectionReadyLatch = CountDownLatch(1)
+            }
             val intent = Intent(context, YueAgentForegroundService::class.java).apply {
                 action = ACTION_START_PROJECTION
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startForProjectionAndWait(context: Context, timeoutMs: Long = 1600L): Boolean {
+            if (isProjectionForegroundActive && isRunning) return true
+            val latch = CountDownLatch(1)
+            projectionReadyLatch = latch
+            val intent = Intent(context, YueAgentForegroundService::class.java).apply {
+                action = ACTION_START_PROJECTION
+            }
+            ContextCompat.startForegroundService(context, intent)
+            return try {
+                latch.await(timeoutMs, TimeUnit.MILLISECONDS) || isProjectionForegroundActive
+            } catch (_: InterruptedException) {
+                isProjectionForegroundActive
+            }
+        }
+
+        fun stopProjectionOnly(context: Context) {
+            isProjectionForegroundActive = false
+            if (!isRunning) return
+            try {
+                val intent = Intent(context, YueAgentForegroundService::class.java).apply {
+                    action = ACTION_STOP_PROJECTION
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
+            }
         }
 
         fun startForAssistant(context: Context) {
@@ -139,6 +231,8 @@ class YueAgentForegroundService : Service() {
 
         fun stop(context: Context) {
             if (!isRunning) return
+            isProjectionForegroundActive = false
+            isAssistantForegroundActive = false
             try {
                 val intent = Intent(context, YueAgentForegroundService::class.java).apply {
                     action = ACTION_STOP
