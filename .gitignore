@@ -9,4 +9,6 @@ web-builder/node_modules/
 *.aab
 .ci-cache/
 .yue_python_data/
+__pycache__/
+*.pyc
 app/src/main/assets/vosk-model-yue/

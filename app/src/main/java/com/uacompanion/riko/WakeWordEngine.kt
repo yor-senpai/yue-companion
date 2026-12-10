@@ -305,13 +305,14 @@ class WakeWordEngine(
                     return@Thread
                 }
 
-                record.startRecording()
+                val activeRec = record
+                activeRec.startRecording()
                 updateState(WakeWordState.LISTENING, "Listening offline for 'Hey Yue'")
                 val buffer = ByteArray(4096)
                 var lastTriggerMs = 0L
 
                 while (running.get() && !pausedForLive.get() && !Thread.currentThread().isInterrupted) {
-                    val read = record.read(buffer, 0, buffer.size)
+                    val read = activeRec.read(buffer, 0, buffer.size)
                     if (read <= 0) continue
 
                     val isFinal = recognizer.acceptWaveForm(buffer, read)
@@ -325,8 +326,8 @@ class WakeWordEngine(
                             running.set(false)
                             // Release AudioRecord BEFORE invoking wake handler so live VoiceSession gets mic cleanly
                             try {
-                                record.stop()
-                                record.release()
+                                activeRec.stop()
+                                activeRec.release()
                             } catch (_: Exception) {
                             }
                             record = null
