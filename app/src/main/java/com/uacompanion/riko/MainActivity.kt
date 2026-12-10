@@ -106,6 +106,9 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         }
     }
 
+    private val notifPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val action = pendingMicAction
@@ -193,29 +196,43 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        prefs = Prefs(this)
+        YueRuntime.ensureInitialized(applicationContext)
+        prefs = YueRuntime.prefs
         installCrashRecorder()
-        FirebaseBackend.ensureInitialized(this, prefs)
+        memoryRepository = YueRuntime.memoryRepository
+        connectedAppsRepository = YueRuntime.connectedAppsRepository
+        profileDataManager = YueRuntime.profileDataManager
+        phoneAgentExecutor = YueRuntime.phoneAgentExecutor
+        voiceSessionManager = YueRuntime.voiceSessionManager
 
-        memoryRepository = MemoryRepository(this, prefs)
-        connectedAppsRepository = ConnectedAppsRepository(prefs)
-        profileDataManager = ProfileDataManager(prefs)
-        phoneAgentExecutor = PhoneAgentExecutor(
-            context = this,
-            prefs = prefs,
-            memoryRepository = memoryRepository,
-            connectedAppsRepository = connectedAppsRepository,
-            profileDataManager = profileDataManager,
-            confirmSensitiveAction = { summary -> promptUserSensitiveAction(summary) }
-        )
-
-        voiceSessionManager = VoiceSessionManager(
-            context = this,
-            prefs = prefs,
-            buildSystemPrompt = { memoryRepository.buildEnrichedSystemPrompt(prefs.systemPrompt) },
-            executeToolAsync = { _, name, args -> executeToolAndLog(name, args) },
-            callback = this
-        )
+        YueRuntime.uiConfirmationHandler = { summary -> promptUserSensitiveAction(summary) }
+        YueRuntime.addUiListener(this)
+        YueRuntime.onWakeStateChanged = { _, _ ->
+            mainHandler.post { refreshSettingsScreen() }
+        }
+        YueRuntime.onToolExecuted = { canonical, summary ->
+            mainHandler.post {
+                appendChatMessage(ChatMessage.Sender.SYSTEM, summary)
+                if (canonical == "save_memory" || canonical == "forget_memory") {
+                    if (activeScreen == ScreenId.PROFILE) refreshProfileScreen()
+                } else if (activeScreen == ScreenId.MONITOR) {
+                    refreshMonitorScreen()
+                }
+            }
+        }
+        YueRuntime.commandEngine.onCommandUpdated = { rec ->
+            mainHandler.post {
+                if (rec.status == CommandStatus.RUNNING || rec.status == CommandStatus.VERIFYING) {
+                    binding.automationBanner.visibility = View.VISIBLE
+                    binding.tvAutomationStep.text = "${rec.actionName}: ${rec.currentStep}"
+                } else if (rec.status == CommandStatus.SUCCESS || rec.status == CommandStatus.FAILED) {
+                    if (YueAccessibilityService.currentAutomationStep.isBlank()) {
+                        binding.automationBanner.visibility = View.GONE
+                    }
+                    if (activeScreen == ScreenId.MONITOR) refreshMonitorScreen()
+                }
+            }
+        }
 
         yueOrbController = YueOrbWebController(
             context = this,
@@ -261,6 +278,9 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         if (prefs.heyYueEnabled && hasMicPermission()) {
             YueAgentForegroundService.startForAssistant(this)
         }
+        if (intent?.getBooleanExtra(YueRuntime.EXTRA_WAKE_TRIGGERED, false) == true) {
+            mainHandler.postDelayed({ showToast(YueRuntime.buildWakeGreetingText()) }, 250L)
+        }
 
         if (FirebaseBackend.currentUser(this, prefs) != null) {
             memoryRepository.syncWithCloudAndFolder {
@@ -296,13 +316,32 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     }
 
     private fun seedInitialChatMessage() {
+        val persisted = memoryRepository.getRecentConversationPairs(20)
+        if (persisted.isNotEmpty()) {
+            for ((idx, pair) in persisted.withIndex()) {
+                if (pair.first.isNotBlank()) {
+                    chatMessages.add(
+                        ChatMessage("hist-u-$idx", ChatMessage.Sender.USER, pair.first, "Earlier")
+                    )
+                }
+                if (pair.second.isNotBlank()) {
+                    chatMessages.add(
+                        ChatMessage("hist-y-$idx", ChatMessage.Sender.YUE, pair.second, "Earlier", toolBadge = "Remembered")
+                    )
+                }
+            }
+            chatMessages.lastOrNull { it.sender == ChatMessage.Sender.YUE }?.let {
+                binding.incHome.homeSpeechText.text = it.text
+            }
+            return
+        }
         chatMessages.add(
             ChatMessage(
                 id = "m-welcome",
                 sender = ChatMessage.Sender.YUE,
-                text = "Welcome to Yue 2.0. Tap Start Live Session for hands-free voice, touch the orb to interact, or switch into 3D VRM mode.",
+                text = "Welcome to Yue 2.2. Say 'Hey Yue' anytime, tap Start Live Session for voice, or send a message below.",
                 time = nowTime(),
-                toolBadge = "Yue 2.0 · Gemini Live Ready"
+                toolBadge = "Yue 2.2 · Gemini Live Ready"
             )
         )
     }
@@ -532,13 +571,17 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     }
 
     private fun startLiveSessionWithForegroundContinuity() {
+        YueRuntime.wakeWordEngine.pauseForLiveSession()
         if (voiceSessionManager.startLiveSession()) {
+            ensureNotificationPermissionIfNeeded()
             if (prefs.heyYueEnabled || prefs.bubbleOnHeyYue) {
                 try {
                     YueAgentForegroundService.startForAssistant(this)
                 } catch (_: Exception) {
                 }
             }
+        } else if (prefs.heyYueEnabled) {
+            YueRuntime.wakeWordEngine.resumeAfterLiveSession()
         }
     }
 
@@ -579,6 +622,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             chatMessages.clear()
             currentUserTurn.clear()
             currentYueTurn.clear()
+            memoryRepository.clearConversationHistory()
             seedInitialChatMessage()
             renderChatLists()
             showToast("Conversation cleared")
@@ -587,7 +631,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         c.btnChatRetry.setOnClickListener {
             if (lastFailedPrompt.isNotBlank()) {
                 c.chatToolBanner.visibility = View.GONE
-                voiceSessionManager.sendTextTurn(lastFailedPrompt)
+                dispatchTextMessage(lastFailedPrompt)
             } else {
                 handleLiveSessionToggleClick()
             }
@@ -625,10 +669,55 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                 "Saved memory: ${saved.joinToString { it.content }}"
             )
         }
+        dispatchTextMessage(text)
+    }
+
+    private fun dispatchTextMessage(text: String) {
+        if (voiceSessionManager.isLiveSessionOn() && voiceSessionManager.isWebSocketReady()) {
+            binding.incChat.chatToolBanner.visibility = View.VISIBLE
+            binding.incChat.chatToolBannerText.text = "Sending via Gemini Live…"
+            binding.incChat.btnChatRetry.visibility = View.GONE
+            voiceSessionManager.sendTextTurn(text)
+            return
+        }
+
+        // Use reliable Gemini 2.5 Flash REST + ToolRegistry loop when Live Voice session isn't open
+        // (avoids 1007 CONTENT_TYPE_AUDIO and guarantees real command tool execution in Text Chat)
         binding.incChat.chatToolBanner.visibility = View.VISIBLE
-        binding.incChat.chatToolBannerText.text = "Sending via Gemini Live…"
+        binding.incChat.chatToolBannerText.text = "Yue thinking & running tools…"
         binding.incChat.btnChatRetry.visibility = View.GONE
-        voiceSessionManager.sendTextTurn(text)
+
+        Thread {
+            val sysPrompt = memoryRepository.buildEnrichedSystemPrompt(
+                prefs.systemPrompt,
+                YueRuntime.commandHistoryStore
+            )
+            val recentTurns = memoryRepository.getRecentConversationPairs(10)
+            val res = GeminiTextFallbackClient.sendTextWithTools(
+                apiKey = prefs.apiKey,
+                systemPrompt = sysPrompt,
+                recentTurns = recentTurns,
+                userMessage = text,
+                executeTool = { toolName, args -> executeToolAndLog(toolName, args) }
+            )
+            runOnUiThread {
+                binding.incChat.chatToolBanner.visibility = View.GONE
+                if (res.isSuccess) {
+                    val cleanReply = YueResponseSanitizer.sanitizeOutputText(
+                        res.getOrDefault("Done."),
+                        YueRuntime.resolveUserFirstName()
+                    )
+                    appendChatMessage(ChatMessage.Sender.YUE, cleanReply, toolBadge = "Yue Command Engine")
+                    memoryRepository.logConversationTurn(text, cleanReply)
+                } else {
+                    val err = res.exceptionOrNull()?.message ?: "Request failed"
+                    appendChatMessage(ChatMessage.Sender.SYSTEM, "Chat error: $err", isError = true)
+                    binding.incChat.chatToolBanner.visibility = View.VISIBLE
+                    binding.incChat.chatToolBannerText.text = err
+                    binding.incChat.btnChatRetry.visibility = View.VISIBLE
+                }
+            }
+        }.start()
     }
 
     private fun appendChatMessage(
@@ -1102,6 +1191,32 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             if (hasMicPermission()) showToast("Microphone permission already granted")
             else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+        s.btnSetTestWake.setOnClickListener {
+            if (!hasMicPermission()) {
+                pendingMicAction = PendingMicAction.HEY_YUE_TOGGLE
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                return@setOnClickListener
+            }
+            if (!YueRuntime.wakeWordEngine.isModelReady()) {
+                showToast("Installing ~37MB offline Hey Yue model…")
+                YueRuntime.wakeWordEngine.prepareModelAsync { ok, msg ->
+                    runOnUiThread {
+                        showToast(msg)
+                        if (ok && prefs.heyYueEnabled) {
+                            YueAgentForegroundService.startForAssistant(this)
+                        }
+                        refreshSettingsScreen()
+                    }
+                }
+            } else {
+                YueRuntime.speakWakeGreetingAndActivateLive(bringUiForward = false)
+                showToast(YueRuntime.buildWakeGreetingText())
+            }
+        }
+        s.btnSetStopScreenReading.setOnClickListener {
+            handleScreenReadingToggle(false)
+            showToast("Screen sharing stopped")
+        }
         s.btnSetReauthScreenReading.setOnClickListener {
             handleScreenReadingToggle(true)
         }
@@ -1142,16 +1257,26 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
 
         s.setVoiceSummary.text = "${prefs.voice} · ${prefs.agentMode.title}"
 
-        // Separate Saved User Preference (switch) from Live Android Permission State (status badge + button)
+        // Separate Saved User Preference (switch) from Live Android Permission & Wake AI State
         val micGranted = hasMicPermission()
+        val wakeState = YueRuntime.wakeWordEngine.state
+        val modelReady = YueRuntime.wakeWordEngine.isModelReady()
         s.swSetHeyYue.isChecked = prefs.heyYueEnabled
         s.tvSetHeyYueStatus.text = when {
-            prefs.heyYueEnabled && micGranted && YueAgentForegroundService.isAssistantForegroundActive ->
-                "Status: Background assistant active"
-            prefs.heyYueEnabled && micGranted ->
-                "Status: Permission granted (starting standby)"
-            prefs.heyYueEnabled ->
+            prefs.heyYueEnabled && !micGranted ->
                 "Status: Microphone permission required"
+            prefs.heyYueEnabled && wakeState == WakeWordState.LISTENING ->
+                "Status: Active offline ('Hey Yue' ~37MB AI listening in background)"
+            prefs.heyYueEnabled && wakeState == WakeWordState.PREPARING_MODEL ->
+                "Status: Installing ~37MB offline voice AI…"
+            prefs.heyYueEnabled && wakeState == WakeWordState.PAUSED_FOR_LIVE ->
+                "Status: Standby (paused while Gemini Live mic active)"
+            prefs.heyYueEnabled && YueAgentForegroundService.isAssistantForegroundActive ->
+                "Status: Background assistant active (${YueRuntime.wakeWordEngine.statusDetail})"
+            prefs.heyYueEnabled ->
+                "Status: Permission granted (starting wake service)"
+            modelReady ->
+                "Status: Off (~37MB offline voice AI ready)"
             else -> "Status: Off"
         }
         s.tvSetHeyYueStatus.setTextColor(
@@ -1161,6 +1286,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                 else -> muted
             }
         )
+        s.btnSetTestWake.text = if (modelReady) "Test Wake" else "Install AI"
 
         s.swSetBackgroundAssistant.isChecked = prefs.bubbleOnHeyYue
         s.swSetV1VoiceMode.isChecked = prefs.v1MinimalVoiceMode
@@ -1171,45 +1297,48 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         s.swSetScreenReading.isChecked = prefs.screenReadingEnabled
         when (srState) {
             ScreenReadingSessionState.SESSION_ACTIVE -> {
-                s.tvSetScreenReadingStatus.text = "Status: Capture session active"
+                s.tvSetScreenReadingStatus.text = "Status: Capture session active (continuous)"
                 s.tvSetScreenReadingStatus.setTextColor(lavender)
+                s.btnSetStopScreenReading.visibility = View.VISIBLE
                 s.btnSetReauthScreenReading.visibility = View.GONE
             }
             ScreenReadingSessionState.PERMISSION_REQUIRED_AFTER_RESTART -> {
                 s.tvSetScreenReadingStatus.text =
-                    "Status: Capture session inactive — Android requires fresh capture consent after restart"
+                    "Status: Capture session inactive — Android 14+ requires fresh capture consent after restart"
                 s.tvSetScreenReadingStatus.setTextColor(amber)
+                s.btnSetStopScreenReading.visibility = View.GONE
                 s.btnSetReauthScreenReading.visibility = View.VISIBLE
             }
             ScreenReadingSessionState.OFF -> {
                 s.tvSetScreenReadingStatus.text = "Status: Off"
                 s.tvSetScreenReadingStatus.setTextColor(muted)
+                s.btnSetStopScreenReading.visibility = View.GONE
                 s.btnSetReauthScreenReading.visibility = View.GONE
             }
         }
 
-        // Screen Control: saved preference vs actual Android Accessibility enabled + bound instance
-        val accOsEnabled = YueAccessibilityService.isEnabled(this)
-        val accBound = YueAccessibilityService.instance != null
+        // Screen Control: reconcile saved preference vs actual Android Accessibility state
+        val accReconciled = YueAccessibilityService.reconcileState(this, prefs)
         s.swSetScreenControl.isChecked = prefs.screenControlEnabled
-        when {
-            accBound -> {
+        when (accReconciled) {
+            YueAccessibilityService.Companion.ConnectionStatus.CONNECTED -> {
                 s.tvSetScreenControlStatus.text = "Status: Permission available & Connected"
                 s.tvSetScreenControlStatus.setTextColor(lavender)
                 s.btnSetOpenAccessibility.visibility = View.GONE
             }
-            accOsEnabled -> {
+            YueAccessibilityService.Companion.ConnectionStatus.OS_ENABLED_BINDING_PENDING -> {
                 s.tvSetScreenControlStatus.text =
-                    "Status: Enabled in Android Settings (service binding pending — re-toggle in Settings if unresponsive)"
+                    "Status: Enabled in Android Settings (binding pending — toggle OFF/ON in Accessibility Settings if unresponsive)"
                 s.tvSetScreenControlStatus.setTextColor(amber)
                 s.btnSetOpenAccessibility.visibility = View.VISIBLE
             }
-            prefs.screenControlEnabled -> {
-                s.tvSetScreenControlStatus.text = "Status: Screen Control permission required"
+            YueAccessibilityService.Companion.ConnectionStatus.DISABLED_BY_ANDROID -> {
+                s.tvSetScreenControlStatus.text =
+                    "Status: Turned OFF by Android — tap Open Settings & re-enable 'Yue Screen Agent'"
                 s.tvSetScreenControlStatus.setTextColor(amber)
                 s.btnSetOpenAccessibility.visibility = View.VISIBLE
             }
-            else -> {
+            YueAccessibilityService.Companion.ConnectionStatus.OFF -> {
                 s.tvSetScreenControlStatus.text = "Status: Off"
                 s.tvSetScreenControlStatus.setTextColor(muted)
                 s.btnSetOpenAccessibility.visibility = View.GONE
@@ -1664,7 +1793,11 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
                 currentUserTurn.clear()
             }
             currentYueTurn.append(text)
-            binding.incHome.homeSpeechText.text = currentYueTurn.toString().trim()
+            val preview = YueResponseSanitizer.sanitizeOutputText(
+                currentYueTurn.toString(),
+                YueRuntime.resolveUserFirstName()
+            )
+            binding.incHome.homeSpeechText.text = preview.ifBlank { currentYueTurn.toString().trim() }
             renderChatLists()
         }
     }
@@ -1673,7 +1806,10 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         runOnUiThread {
             binding.incChat.chatToolBanner.visibility = View.GONE
             val u = currentUserTurn.toString().trim()
-            val y = currentYueTurn.toString().trim()
+            val y = YueResponseSanitizer.sanitizeOutputText(
+                currentYueTurn.toString(),
+                YueRuntime.resolveUserFirstName()
+            )
             if (u.isNotEmpty()) {
                 appendChatMessage(ChatMessage.Sender.USER, u)
                 val saved = memoryRepository.ingestUserUtterance(u, "voice")
@@ -1684,6 +1820,8 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             }
             if (y.isNotEmpty()) {
                 appendChatMessage(ChatMessage.Sender.YUE, y, toolBadge = "Gemini Live Voice")
+                currentYueTurn.clear()
+            } else {
                 currentYueTurn.clear()
             }
             if (u.isNotEmpty() || y.isNotEmpty()) {
@@ -1811,40 +1949,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     // ── Phone Agent Tools & Permissions ──
 
     private fun executeToolAndLog(name: String, args: JSONObject): String {
-        return when (name) {
-            "save_memory" -> {
-                val fact = args.optString("fact", "").trim()
-                val cat = args.optString("category", "fact")
-                if (fact.isNotBlank()) {
-                    val saved = memoryRepository.addOrUpdate(cat, fact, "voice_tool")
-                    runOnUiThread {
-                        appendChatMessage(ChatMessage.Sender.SYSTEM, "Memory saved (${saved.category}): ${saved.content}")
-                        if (activeScreen == ScreenId.PROFILE) refreshProfileScreen()
-                    }
-                    "Memory saved: ${saved.content}"
-                } else {
-                    "Ignored empty memory fact"
-                }
-            }
-            "forget_memory" -> {
-                val query = args.optString("query", "").trim()
-                val removed = memoryRepository.forgetMatching(query)
-                runOnUiThread {
-                    if (removed > 0) appendChatMessage(ChatMessage.Sender.SYSTEM, "Removed $removed memory entries")
-                    if (activeScreen == ScreenId.PROFILE) refreshProfileScreen()
-                }
-                "Removed $removed memory entries"
-            }
-            else -> {
-                val res = phoneAgentExecutor.executeTool(name, args)
-                runOnUiThread {
-                    prefs.lastAgentAction = res.badgeText
-                    appendChatMessage(ChatMessage.Sender.SYSTEM, "Yue Action · ${res.badgeText}")
-                    if (activeScreen == ScreenId.MONITOR) refreshMonitorScreen()
-                }
-                res.toolResponse
-            }
-        }
+        return YueRuntime.executeToolUnified(name, args)
     }
 
     private fun promptUserSensitiveAction(summary: String): Boolean {
@@ -1913,6 +2018,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             enableHeyYueAssistant()
         } else {
             prefs.heyYueEnabled = false
+            YueRuntime.wakeWordEngine.stopListening()
             if (!prefs.screenReadingEnabled && !voiceSessionManager.isLiveSessionOn()) {
                 YueAgentForegroundService.stop(this)
             }
@@ -1921,10 +2027,24 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     }
 
     private fun enableHeyYueAssistant() {
+        ensureNotificationPermissionIfNeeded()
         prefs.heyYueEnabled = true
         YueAgentForegroundService.startForAssistant(this)
-        showToast("Hey Yue assistant readiness active")
+        showToast("Hey Yue wake listener active (offline ~37MB AI)")
         refreshSettingsScreen()
+    }
+
+    private fun ensureNotificationPermissionIfNeeded() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                try {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     private fun handleNotificationAccessToggle() {
@@ -2044,8 +2164,9 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             vrmAvatarController.gpuRendererName
         )
         return buildString {
-            appendLine("=== YUE 2.0 (v5.0.0) DIAGNOSTICS ===")
+            appendLine("=== YUE 2.2 (v5.2.0) DIAGNOSTICS ===")
             appendLine("Voice State : ${voiceSessionManager.currentState}")
+            appendLine("Wake Engine : ${YueRuntime.wakeWordEngine.state} (${YueRuntime.wakeWordEngine.statusDetail})")
             appendLine("Live Socket : ${voiceSessionManager.getLastWsStatus()} (Tx=$wsSent Rx=$wsRecv)")
             appendLine("API Key     : ${Prefs.maskSecret(prefs.apiKey)}")
             appendLine("Theme / Orb : ${prefs.themePreset.label} | ${prefs.orbProfile} (${binding.incHome.jarvisOrbView.currentFps} FPS)")
@@ -2056,9 +2177,18 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             appendLine("Audio Out   : ${diag.outputSampleRateHz}Hz Q=${diag.queueDepth} Drop=${diag.queueOverflows} Muted=${diag.isSpeakerMuted}")
             appendLine("Music State : ${phoneAgentExecutor.musicStatusSummary()}")
             appendLine("Voice Model : ${prefs.model} | Voice=${prefs.voice}")
-            appendLine("Permissions : Mic=${hasMicPermission()} | Acc=${YueAccessibilityService.isEnabled(this@MainActivity)}(Bound=${YueAccessibilityService.instance != null}, Pref=${prefs.screenControlEnabled}) | Notif=${YueNotificationListener.isEnabled(this@MainActivity)} | ScreenCap=${ScreenCaptureManager.sessionState(prefs)}")
+            appendLine("Permissions : Mic=${hasMicPermission()} | Acc=${YueAccessibilityService.reconcileState(this@MainActivity, prefs)} | Notif=${YueNotificationListener.isEnabled(this@MainActivity)} | ScreenCap=${ScreenCaptureManager.sessionState(prefs)}")
             appendLine("Backend     : $latestBackendStatusText")
             appendLine("Gmail OAuth : ${if (prefs.gmailAccessToken.isNotBlank()) "Authorized" else "Not linked"} | Apps=${connectedAppsRepository.getAll().size}")
+            appendLine("--- Verified Command History ---")
+            val cmds = YueRuntime.commandHistoryStore.getRecent(5)
+            if (cmds.isEmpty()) {
+                appendLine("No commands executed yet")
+            } else {
+                cmds.forEach { c ->
+                    appendLine("[${c.status}] ${c.intent} (${c.verificationStatus}) -> ${c.result.take(90)}")
+                }
+            }
             appendLine("--- Recent Action Logs ---")
             appendLine(prefs.actionLogsText.ifBlank { "No actions logged yet" })
             appendLine("--- Crash Reports ---")
@@ -2377,13 +2507,28 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(YueRuntime.EXTRA_WAKE_TRIGGERED, false)) {
+            showToast(YueRuntime.buildWakeGreetingText())
+        }
+    }
+
     override fun onDestroy() {
         YueAccessibilityService.onAutomationStateChanged = null
         YueAccessibilityService.onConnectionChanged = null
         ScreenCaptureManager.onSessionStateChanged = null
+        YueRuntime.removeUiListener(this)
+        YueRuntime.uiConfirmationHandler = null
+        YueRuntime.onWakeStateChanged = null
+        YueRuntime.onToolExecuted = null
+        YueRuntime.commandEngine.onCommandUpdated = null
         mainHandler.removeCallbacksAndMessages(null)
         uiScope.cancel()
-        voiceSessionManager.release()
+        if (!prefs.heyYueEnabled && !YueAgentForegroundService.isAssistantForegroundActive) {
+            voiceSessionManager.endLiveSession()
+        }
         yueOrbController.dispose()
         vrmAvatarController.dispose()
         super.onDestroy()

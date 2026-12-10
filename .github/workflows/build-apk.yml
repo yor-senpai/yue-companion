@@ -16,6 +16,50 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up Python & run companion tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run Python Command Engine & Memory tests
+        run: python3 -m unittest discover -s python/tests -v
+
+      - name: Set up Node.js & pnpm for VRM Web Builder
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build crisp 3D VRM & Orb web bundles
+        working-directory: web-builder
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Cache & bundle ~37MB offline Hey Yue Wake-Word AI model
+        id: vosk-cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-cache/vosk-model-small-en-in-0.4.zip
+          key: vosk-en-in-0.4
+
+      - name: Install bundled offline wake-word model into APK assets
+        run: |
+          mkdir -p .ci-cache
+          if [ ! -f .ci-cache/vosk-model-small-en-in-0.4.zip ]; then
+            curl -fsSL -o .ci-cache/vosk-model-small-en-in-0.4.zip \
+              https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip
+          fi
+          rm -rf /tmp/vosk_unpack app/src/main/assets/vosk-model-yue
+          mkdir -p /tmp/vosk_unpack app/src/main/assets
+          unzip -q .ci-cache/vosk-model-small-en-in-0.4.zip -d /tmp/vosk_unpack
+          mv /tmp/vosk_unpack/vosk-model-small-en-in-0.4 app/src/main/assets/vosk-model-yue
+          ls -lh app/src/main/assets/vosk-model-yue/am/final.mdl
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -73,19 +117,23 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Yue ${{ env.RELEASE_TAG }} (Yue 2.0 + V1 Aoede Voice + Volumetric Nebula Orb + VRM lookAt Fix)
+          name: Yue 2.2 (${{ env.RELEASE_TAG }}) — Offline Hey Yue Wake AI, Rox Command Engine & UI Polish
           body: |
-            **Yue ${{ env.RELEASE_TAG }}** — **Yue 2.0** upgrade restoring Yue V1's anime female voice & continuous streaming alongside the Purple Volumetric Nebula Orb, fixed 3D VRM loader, persistent Android permissions, and real Accessibility screen automation.
+            **Yue 2.2 (${{ env.RELEASE_TAG }})** — Major companion upgrade featuring always-ready offline wake-word detection, verified Rox-style multi-turn Android control, persistent relationship & conversation memory, and a crisp non-overlapping purple UI.
 
             ### Highlights in ${{ env.RELEASE_TAG }}
-            - **Restored V1 Anime Female Voice (`Aoede`) & Continuous Voice Streaming**:
-              - Restored V1 default voice `Aoede` (`models/gemini-2.5-flash-native-audio-preview-12-2025`), hardware AEC continuous capture streaming, and clean 24kHz PCM playback without silent system TTS fallback
-              - Enforced feminine Hindi/Hinglish first-person grammar, auto language detection with Roman-script Hinglish output, and close-friend playful personality
-            - **Original Three.js GLSL Volumetric Purple Nebula Orb (`YueOrbWebController` + `orb.js`)**:
-              - Dedicated offline Three.js GLSL 3D FBM purple nebula orb with additive lavender halo, orbital particles, touch-ripple spring physics, state reactivity, and adaptive `Low` / `Balanced` / `High` GPU profiles (with native Canvas fallback)
-            - **Fixed VRM Loading Crash (`this.target.getWorldPosition is not a function`)**:
-              - Replaced plain-object `vrm.lookAt.target` with a scene-attached `THREE.Object3D` and runtime `getWorldPosition` validation across framing & per-frame `VRMLookAt` updates
-            - **Fixed Permission Persistence + Android 14+ Screen Reading + Real Music Click-and-Verify**:
-              - Separated saved user preferences from live Android permission/session states (`Re-authorize Capture` / `Open Settings` actions in Settings)
-              - Persistent registered `MediaProjection` session for multi-capture Screen Reading on Android 14+, plus Accessibility search-result tapping and anti-false-positive playback verification in `MusicExecutionEngine`
+            - **Offline ~37MB "Hey Yue" Wake-Word AI (`WakeWordEngine` + Vosk)**:
+              - Bundled offline speech AI listens in a background foreground-mic service even when Yue is minimized/closed
+              - Responds immediately with `"Ji, kya hua <Your Name>?"` and launches hands-free Gemini Live listening with zero mic contention
+            - **Rox-Style Verified Android Command Engine (`CommandEngine` + `CommandHistoryStore` + `ExecutionVerifier`)**:
+              - Multi-turn context retention: handles follow-ups like `"abhi nahi khula"` (`check_app_status` / `retry_last_command`) and `"ye accha nahi lag raha, dusra lagao"` (`play_next_result` on YouTube/music apps)
+              - Explicit YouTube search + Accessibility result selection + real foreground & `MediaSession` verification
+            - **Persistent Conversation & Relationship Memory (`MemoryRepository` + `YueRuntime`)**:
+              - Automatically extracts and persists personal life & relationship details across restarts, Voice Live, and Text Chat
+              - Gemini 2.5 Flash REST tool-calling pipeline for Text Chat eliminates `1007 CONTENT_TYPE_AUDIO` errors and raw tool-syntax leaks
+            - **Android 14+ Continuous Screen Sharing & Reconciled Accessibility Persistence**:
+              - Persistent single `VirtualDisplay` session with `onStop()` cleanup and explicit `Stop Share` controls
+              - Real Accessibility OS state vs live binding reconciliation
+            - **Crisp 3D VRM & Zero-Overlap Purple UI + Python Companion (`python/yue_companion.py`)**:
+              - Higher-DPR anti-aliased Three.js VRM rendering, fixed header/toast spacing, and zero Material button text clipping
           files: ${{ env.APK_NAME }}

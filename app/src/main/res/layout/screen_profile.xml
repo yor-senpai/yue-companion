@@ -38,17 +38,18 @@
             android:textSize="16sp"
             android:textStyle="bold" />
 
-        <Button
+        <TextView
             android:id="@+id/btnSaveProfileAll"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="wrap_content"
             android:background="@drawable/bg_yue_btn_violet"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="16dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="36dp"
+            android:paddingHorizontal="18dp"
+            android:paddingVertical="8dp"
             android:text="Save"
-            android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -371,17 +372,21 @@
                         android:textColor="@color/text_primary"
                         android:textSize="11.5sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnResetPrompt"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="match_parent"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingVertical="9dp"
                         android:text="Reset Default Yue Identity Prompt"
-                        android:textAllCaps="false"
                         android:textColor="@color/accent_lavender"
-                        android:textSize="11.5sp" />
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -457,19 +462,22 @@
                             android:textColorHint="@color/text_muted"
                             android:textSize="12sp" />
 
-                        <Button
+                        <TextView
                             android:id="@+id/btnAddMemory"
-                            style="?android:attr/borderlessButtonStyle"
                             android:layout_width="wrap_content"
-                            android:layout_height="40dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginStart="8dp"
                             android:background="@drawable/bg_yue_btn_violet"
-                            android:minWidth="0dp"
-                            android:paddingHorizontal="14dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="40dp"
+                            android:paddingHorizontal="16dp"
+                            android:paddingVertical="10dp"
                             android:text="Add"
-                            android:textAllCaps="false"
                             android:textColor="#FFFFFF"
-                            android:textSize="12sp" />
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -540,19 +548,22 @@
                             android:textColorHint="@color/text_muted"
                             android:textSize="12sp" />
 
-                        <Button
+                        <TextView
                             android:id="@+id/btnAddReminder"
-                            style="?android:attr/borderlessButtonStyle"
                             android:layout_width="wrap_content"
-                            android:layout_height="40dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginStart="8dp"
                             android:background="@drawable/bg_yue_btn_violet"
-                            android:minWidth="0dp"
-                            android:paddingHorizontal="14dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="40dp"
+                            android:paddingHorizontal="16dp"
+                            android:paddingVertical="10dp"
                             android:text="Add"
-                            android:textAllCaps="false"
                             android:textColor="#FFFFFF"
-                            android:textSize="12sp" />
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -663,42 +674,51 @@
                         android:layout_marginTop="10dp"
                         android:orientation="horizontal">
 
-                        <Button
+                        <TextView
                             android:id="@+id/btnProfileGoogleSignIn"
-                            style="?android:attr/borderlessButtonStyle"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_yue_glass_pill"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="38dp"
+                            android:paddingVertical="9dp"
                             android:text="Sign In / Firebase"
-                            android:textAllCaps="false"
                             android:textColor="@color/text_primary"
                             android:textSize="11.5sp" />
 
-                        <Button
+                        <TextView
                             android:id="@+id/btnProfileSignOut"
-                            style="?android:attr/borderlessButtonStyle"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_yue_glass_pill"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="38dp"
+                            android:paddingVertical="9dp"
                             android:text="Sign Out"
-                            android:textAllCaps="false"
                             android:textColor="@color/text_primary"
                             android:textSize="11.5sp"
                             android:visibility="gone" />
 
-                        <Button
+                        <TextView
                             android:id="@+id/btnProfileSelectFolder"
-                            style="?android:attr/borderlessButtonStyle"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:background="@drawable/bg_yue_glass_pill"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="38dp"
+                            android:paddingVertical="9dp"
                             android:text="SAF Folder"
-                            android:textAllCaps="false"
                             android:textColor="@color/accent_lavender"
                             android:textSize="11.5sp" />
                     </LinearLayout>
@@ -709,28 +729,34 @@
                         android:layout_marginTop="8dp"
                         android:orientation="horizontal">
 
-                        <Button
+                        <TextView
                             android:id="@+id/btnProfileSelfTest"
-                            style="?android:attr/borderlessButtonStyle"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_yue_glass_pill"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="38dp"
+                            android:paddingVertical="9dp"
                             android:text="Self Test"
-                            android:textAllCaps="false"
                             android:textColor="@color/accent_lavender"
                             android:textSize="11.5sp" />
 
-                        <Button
+                        <TextView
                             android:id="@+id/btnProfileClearAccount"
-                            style="?android:attr/borderlessButtonStyle"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:background="@drawable/bg_yue_glass_pill"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="38dp"
+                            android:paddingVertical="9dp"
                             android:text="Reset Local State"
-                            android:textAllCaps="false"
                             android:textColor="@color/accent_red"
                             android:textSize="11.5sp" />
                     </LinearLayout>

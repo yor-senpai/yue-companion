@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.util.concurrent.CountDownLatch
@@ -23,13 +24,18 @@ import java.util.concurrent.TimeUnit
  */
 class YueAgentForegroundService : Service() {
 
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        YueRuntime.ensureInitialized(applicationContext)
         when (intent?.action) {
             ACTION_STOP -> {
                 ScreenCaptureManager.stopProjectionSession()
                 YueAccessibilityService.stopAutomation()
+                YueRuntime.wakeWordEngine.stopListening()
+                releaseWakeLock()
                 isProjectionForegroundActive = false
                 isAssistantForegroundActive = false
                 isRunning = false
@@ -56,6 +62,10 @@ class YueAgentForegroundService : Service() {
             ACTION_START_ASSISTANT -> {
                 isAssistantForegroundActive = true
                 promoteForeground()
+                acquirePartialWakeLock()
+                if (YueRuntime.prefs.heyYueEnabled && !YueRuntime.voiceSessionManager.isMicStreaming()) {
+                    YueRuntime.wakeWordEngine.startListening()
+                }
             }
         }
         return START_STICKY
@@ -110,6 +120,11 @@ class YueAgentForegroundService : Service() {
         isRunning = false
         isProjectionForegroundActive = false
         isAssistantForegroundActive = false
+        releaseWakeLock()
+        try {
+            YueRuntime.wakeWordEngine.stopListening()
+        } catch (_: Exception) {
+        }
         ScreenCaptureManager.stopProjectionSession()
         super.onDestroy()
     }
@@ -152,14 +167,53 @@ class YueAgentForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher_round)
             .setContentTitle(contentTitle)
-            .setContentText("Tap to open Yue or Stop to turn off background access.")
+            .setContentText(
+                if (isAssistantForegroundActive && YueRuntime.prefs.heyYueEnabled) {
+                    "Say 'Hey Yue' anytime · Tap to open or Stop."
+                } else {
+                    "Tap to open Yue or Stop to turn off background access."
+                }
+            )
             .setOngoing(true)
             .setContentIntent(openPending)
-            .addAction(0, "Stop", stopPending)
-            .build()
+        if (isProjectionForegroundActive) {
+            val stopProjIntent = Intent(this, YueAgentForegroundService::class.java).apply {
+                action = ACTION_STOP_PROJECTION
+            }
+            val stopProjPending = PendingIntent.getService(
+                this,
+                103,
+                stopProjIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.addAction(0, "Stop Screen", stopProjPending)
+        }
+        return builder.addAction(0, "Stop", stopPending).build()
+    }
+
+    private fun acquirePartialWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Yue::WakeWordLock").apply {
+                setReferenceCounted(false)
+                acquire(60 * 60 * 1000L)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+        wakeLock = null
     }
 
     companion object {

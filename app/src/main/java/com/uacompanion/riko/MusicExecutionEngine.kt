@@ -137,7 +137,8 @@ object MusicIntentHelper {
 
 class MusicExecutionEngine(
     private val context: Context,
-    private val prefs: Prefs
+    private val prefs: Prefs,
+    private val commandHistoryStore: CommandHistoryStore? = null
 ) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
@@ -152,17 +153,22 @@ class MusicExecutionEngine(
         query: String,
         title: String = "",
         artist: String = "",
-        appPreference: String = ""
+        appPreference: String = "",
+        resultIndex: Int = 0,
+        excludeLabels: Set<String> = emptySet()
     ): AgentActionResult {
         val combined = MusicIntentHelper.buildCombinedQuery(query, title, artist)
         if (combined.isBlank()) {
             return AgentActionResult(false, "APPS", "Missing song", "Please provide a song title or query.")
         }
 
-        // 1. Search metadata to resolve exact track + artist
-        val candidates = searchTrackMetadata(combined)
+        // 1. Search metadata to resolve exact track + artist (unless user explicitly wants YouTube video search)
+        val wantsYouTube = appPreference.contains("youtube", true) ||
+            appPreference.equals("yt", true) ||
+            combined.contains("youtube", true)
+        val candidates = if (wantsYouTube) emptyList() else searchTrackMetadata(combined)
         val (selected, ambiguous) = MusicIntentHelper.selectBestOrAmbiguous(combined, candidates)
-        if (selected == null && ambiguous.isNotEmpty()) {
+        if (selected == null && ambiguous.isNotEmpty() && resultIndex == 0) {
             val choices = ambiguous.mapIndexed { idx, c -> "${idx + 1}. ${c.title} by ${c.artist}" }
                 .joinToString("\n")
             lastVerificationSummary = "Ambiguous results for '$combined'"
@@ -182,12 +188,12 @@ class MusicExecutionEngine(
             finalTitle
         }
 
-        // 2. Choose installed target music app
+        // 2. Choose installed target music app (respecting explicit YouTube vs YT Music vs Spotify preference)
         val resolvedPlayer = resolveMusicPlayerPackage(appPreference)
         val targetPkg = resolvedPlayer?.first
         val targetLabel = resolvedPlayer?.second ?: "Music App"
 
-        // 3. Launch actual music app + execute play intent
+        // 3. Launch actual music app + execute play/search intent
         val launched = launchMusicPlayIntent(searchString, finalTitle, finalArtist, targetPkg)
         if (!launched) {
             lastVerificationSummary = "No music app available for '$finalTitle'"
@@ -195,7 +201,7 @@ class MusicExecutionEngine(
                 false,
                 "APPS",
                 "No music app",
-                "Could not find an installed music player (Spotify, YouTube Music, Apple Music, etc.) on this device."
+                "Could not find an installed music player (YouTube, Spotify, YouTube Music, Apple Music, etc.) on this device."
             )
         }
 
@@ -203,7 +209,22 @@ class MusicExecutionEngine(
         val (status, accNote) = executeAndVerifyWithAccessibility(
             expectedPkg = targetPkg,
             title = finalTitle,
-            artist = finalArtist
+            artist = finalArtist,
+            resultIndex = resultIndex,
+            excludeLabels = excludeLabels
+        )
+        val clickedLabel = accNote.substringAfter("Tapped result '", "").substringBefore("'", "").trim()
+        val updatedLabels = (excludeLabels + listOfNotNull(clickedLabel.takeIf { it.isNotBlank() })).toList()
+        commandHistoryStore?.savePlaybackContext(
+            PlaybackSessionContext(
+                query = searchString,
+                title = finalTitle,
+                artist = finalArtist,
+                targetAppLabel = targetLabel,
+                targetPackage = targetPkg.orEmpty(),
+                selectedIndex = resultIndex,
+                clickedLabels = updatedLabels
+            )
         )
         lastVerificationSummary =
             "${if (status.verifiedPlaying) "PLAYING" else "UNVERIFIED"}: $finalTitle ($targetLabel, ${status.stateLabel})"
@@ -216,6 +237,64 @@ class MusicExecutionEngine(
             status = status,
             automationNote = accNote
         )
+    }
+
+    /**
+     * Handles Rox-style follow-up: "ye accha nahi lag raha, dusra lagao" ("play another one").
+     * Picks the next search result in YouTube/music search or skips to next track, then verifies playback.
+     */
+    fun playNextAlternative(newQuery: String = ""): AgentActionResult {
+        val ctx = commandHistoryStore?.getPlaybackContext()
+        if (ctx != null && (ctx.targetPackage == "com.google.android.youtube" || ctx.clickedLabels.isNotEmpty())) {
+            val nextIdx = ctx.selectedIndex + 1
+            val queryToUse = newQuery.ifBlank { ctx.query.ifBlank { ctx.title } }
+            val appPref = if (ctx.targetPackage == "com.google.android.youtube") "youtube" else ctx.targetAppLabel
+            val acc = YueAccessibilityService.instance
+            if (acc != null && ctx.targetPackage == "com.google.android.youtube") {
+                val fg = acc.getForegroundPackage().orEmpty()
+                if (fg == "com.google.android.youtube") {
+                    // If currently inside a YouTube watch screen, press back to return to search results first
+                    if (!acc.clickMusicSearchResult(queryToUse, ctx.artist, ctx.targetPackage, nextIdx, ctx.clickedLabels.toSet()).first) {
+                        acc.performSystemAction("back")
+                        SystemClock.sleep(650L)
+                    }
+                    val (clicked, msg) = acc.clickMusicSearchResult(
+                        songTitle = queryToUse,
+                        artist = ctx.artist,
+                        expectedPackage = ctx.targetPackage,
+                        resultIndex = nextIdx,
+                        excludeLabels = ctx.clickedLabels.toSet()
+                    )
+                    if (clicked) {
+                        val st = pollAndVerifyPlayback(ctx.targetPackage, queryToUse)
+                        val pickedLabel = msg.substringAfter("Tapped result '", "").substringBefore("'", "").trim()
+                        commandHistoryStore.savePlaybackContext(
+                            ctx.copy(
+                                selectedIndex = nextIdx,
+                                clickedLabels = (ctx.clickedLabels + pickedLabel).filter { it.isNotBlank() }.distinct(),
+                                updatedAtMs = System.currentTimeMillis()
+                            )
+                        )
+                        return MusicIntentHelper.formatVerificationMessage(
+                            resolvedTitle = queryToUse,
+                            resolvedArtist = ctx.artist,
+                            targetAppLabel = ctx.targetAppLabel.ifBlank { "YouTube" },
+                            status = st,
+                            automationNote = "Switched to next result: $msg"
+                        )
+                    }
+                }
+            }
+            return playMusic(
+                query = queryToUse,
+                title = ctx.title,
+                artist = ctx.artist,
+                appPreference = appPref,
+                resultIndex = nextIdx,
+                excludeLabels = ctx.clickedLabels.toSet()
+            )
+        }
+        return controlMusic("next")
     }
 
     fun controlMusic(command: String, value: Int = -1): AgentActionResult {
@@ -337,6 +416,16 @@ class MusicExecutionEngine(
         val pm = context.packageManager
         val prefClean = appPref.trim().lowercase(Locale.US)
         if (prefClean.isNotBlank() && prefClean != "auto") {
+            if (prefClean == "yt" || (prefClean.contains("youtube") && !prefClean.contains("music"))) {
+                if (isPackageInstalled(pm, "com.google.android.youtube")) {
+                    return "com.google.android.youtube" to "YouTube"
+                }
+            }
+            if (prefClean == "yt music" || prefClean.contains("youtube music") || prefClean.contains("youtube_music")) {
+                if (isPackageInstalled(pm, "com.google.android.apps.youtube.music")) {
+                    return "com.google.android.apps.youtube.music" to "YouTube Music"
+                }
+            }
             MusicIntentHelper.KNOWN_MUSIC_PACKAGES.firstOrNull { (pkg, label) ->
                 label.lowercase(Locale.US).contains(prefClean) || pkg.contains(prefClean)
             }?.let { (pkg, label) ->
@@ -387,6 +476,31 @@ class MusicExecutionEngine(
         artist: String,
         targetPkg: String?
     ): Boolean {
+        val encoded = URLEncoder.encode(searchString, "UTF-8")
+        // For regular YouTube app, jump straight into YouTube search results so Accessibility can tap the match cleanly
+        if (targetPkg == "com.google.android.youtube") {
+            try {
+                val ytSearch = Intent(Intent.ACTION_SEARCH).apply {
+                    setPackage("com.google.android.youtube")
+                    putExtra(SearchManager.QUERY, searchString)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (ytSearch.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(ytSearch)
+                    return true
+                }
+            } catch (_: Exception) {
+            }
+            try {
+                val ytWeb = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded"))
+                    .setPackage("com.google.android.youtube")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(ytWeb)
+                return true
+            } catch (_: Exception) {
+            }
+        }
+
         val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
             putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
             putExtra(MediaStore.EXTRA_MEDIA_TITLE, title)
@@ -409,10 +523,10 @@ class MusicExecutionEngine(
         if (startedPlayIntent) return true
 
         // Clean deep-link fallback if package doesn't expose MEDIA_PLAY_FROM_SEARCH directly
-        val encoded = URLEncoder.encode(searchString, "UTF-8")
         val fallbackUri = when (targetPkg) {
             "com.spotify.music" -> Uri.parse("spotify:search:$encoded")
             "com.google.android.apps.youtube.music" -> Uri.parse("https://music.youtube.com/search?q=$encoded")
+            "com.google.android.youtube" -> Uri.parse("https://www.youtube.com/results?search_query=$encoded")
             else -> Uri.parse("https://music.youtube.com/search?q=$encoded")
         }
         return try {
@@ -438,13 +552,17 @@ class MusicExecutionEngine(
     private fun executeAndVerifyWithAccessibility(
         expectedPkg: String?,
         title: String,
-        artist: String
+        artist: String,
+        resultIndex: Int = 0,
+        excludeLabels: Set<String> = emptySet()
     ): Pair<MusicPlaybackStatus, String> {
         // First brief poll in case MEDIA_PLAY_FROM_SEARCH immediately auto-started playback
-        repeat(3) {
-            SystemClock.sleep(320L)
-            val st = readCurrentPlaybackStatus(expectedPkg, title)
-            if (st.verifiedPlaying) return st to "Auto-played directly"
+        if (resultIndex == 0 && expectedPkg != "com.google.android.youtube") {
+            repeat(3) {
+                SystemClock.sleep(320L)
+                val st = readCurrentPlaybackStatus(expectedPkg, title)
+                if (st.verifiedPlaying) return st to "Auto-played directly"
+            }
         }
 
         val acc = YueAccessibilityService.instance
@@ -459,13 +577,19 @@ class MusicExecutionEngine(
         }
 
         // Give the opened player's search page a moment to populate result rows
-        SystemClock.sleep(750L)
-        YueAccessibilityService.notifyStep("Selecting track: $title")
-        val (rowClicked, rowMsg) = acc.clickMusicSearchResult(title, artist, expectedPkg)
+        SystemClock.sleep(900L)
+        YueAccessibilityService.notifyStep("Selecting result #${resultIndex + 1}: $title")
+        val (rowClicked, rowMsg) = acc.clickMusicSearchResult(
+            songTitle = title,
+            artist = artist,
+            expectedPackage = expectedPkg,
+            resultIndex = resultIndex,
+            excludeLabels = excludeLabels
+        )
 
         if (rowClicked) {
-            repeat(3) {
-                SystemClock.sleep(430L)
+            repeat(4) {
+                SystemClock.sleep(450L)
                 val st = readCurrentPlaybackStatus(expectedPkg, title)
                 if (st.verifiedPlaying) return st to rowMsg
             }

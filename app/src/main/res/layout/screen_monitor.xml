@@ -38,19 +38,21 @@
             android:textSize="16sp"
             android:textStyle="bold" />
 
-        <Button
+        <TextView
             android:id="@+id/btnMonitorRefresh"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="wrap_content"
             android:background="@drawable/bg_yue_glass_pill"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="12dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="34dp"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="7dp"
             android:text="Refresh"
-            android:textAllCaps="false"
             android:textColor="@color/accent_lavender"
-            android:textSize="11.5sp" />
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <View
@@ -160,28 +162,34 @@
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
 
-                <Button
+                <TextView
                     android:id="@+id/btnMonitorRestartVrm"
-                    style="?android:attr/borderlessButtonStyle"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_yue_glass_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="38dp"
+                    android:paddingVertical="9dp"
                     android:text="Restart VRM Engine"
-                    android:textAllCaps="false"
                     android:textColor="@color/accent_lavender"
                     android:textSize="11.5sp" />
 
-                <Button
+                <TextView
                     android:id="@+id/btnMonitorClearLogs"
-                    style="?android:attr/borderlessButtonStyle"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
+                    android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:background="@drawable/bg_yue_glass_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="38dp"
+                    android:paddingVertical="9dp"
                     android:text="Clear Logs"
-                    android:textAllCaps="false"
                     android:textColor="@color/text_primary"
                     android:textSize="11.5sp" />
             </LinearLayout>

@@ -30,19 +30,19 @@ enum class VrmQuality(
     MEDIUM(
         title = "BALANCED",
         displayLabel = "Balanced",
-        resolutionScale = 0.80f,
+        resolutionScale = 1.0f,
         maxFps = 45,
         shadowLabel = "Contact Shadow",
-        textureLabel = "Balanced (<=1024px)",
+        textureLabel = "Balanced (<=1536px)",
         summary = "Normal expressions and animations, 45 FPS target & smooth lip-sync."
     ),
     LOW(
         title = "LOW",
         displayLabel = "Low",
-        resolutionScale = 0.60f,
+        resolutionScale = 0.85f,
         maxFps = 30,
         shadowLabel = "Contact Shadow",
-        textureLabel = "Low (<=512px)",
+        textureLabel = "Low (<=1024px)",
         summary = "Lightweight avatar rendering, 30 FPS target, throttled spring-bones & low VRAM for entry Android devices."
     );
 

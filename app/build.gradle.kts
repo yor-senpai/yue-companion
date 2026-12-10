@@ -15,8 +15,8 @@ android {
         applicationId = "com.uacompanion.riko"
         minSdk = 24
         targetSdk = 34
-        versionCode = 9
-        versionName = "5.1.0"
+        versionCode = 10
+        versionName = "5.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -80,6 +80,10 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
+
+    // Offline ~37MB Vosk Speech AI for Always-Ready "Hey Yue" Wake-Word Detection
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
 
     // Firebase Auth, Cloud Firestore & Storage
     implementation(platform("com.google.firebase:firebase-bom:33.16.0"))

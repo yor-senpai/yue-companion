@@ -41,10 +41,19 @@ object MemoryBrainHelper {
         """\b(i work (?:as|on|in|with)\s+.{4,120}|i use\s+.{3,90}\s+(?:to work|daily|for coding|for work)|how i work[:\s]+.{4,140}|i usually\s+.{5,120})""",
         RegexOption.IGNORE_CASE
     )
+    private val RELATIONSHIP_REGEX = Regex(
+        """\b((?:meri|my|mere)\s+(?:bandi|gf|girlfriend|bf|boyfriend|partner|crush|best\s*friend|dost|wife|husband)\b.{2,160}|(?:girlfriend|gf|bandi|bf|boyfriend)\s+(?:ka|ki)\s+(?:naam|name).{2,100})""",
+        RegexOption.IGNORE_CASE
+    )
+    private val LIFE_DETAIL_REGEX = Regex(
+        """\b((?:i live in|main\s+[a-z0-9 ]{2,25}\s+me\s+rehta|mujhe\s+.{3,70}\s+pasand\s+hai|my birthday is|mera birthday).{0,80})""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun normalizeCategory(raw: String?): String {
         return when (raw?.trim()?.lowercase(Locale.US)) {
             "identity", "name", "user", "profile" -> "identity"
+            "relationship", "gf", "girlfriend", "partner", "family", "friend" -> "relationship"
             "work", "workflow", "job", "tools" -> "work"
             "preference", "style", "likes" -> "preference"
             else -> "fact"
@@ -79,6 +88,14 @@ object MemoryBrainHelper {
             found.add("work" to workFact.trimEnd('.', ' '))
         }
 
+        RELATIONSHIP_REGEX.find(clean)?.groupValues?.getOrNull(1)?.trim()?.let { relFact ->
+            found.add("relationship" to "User shared: ${relFact.trimEnd('.', ' ')}")
+        }
+
+        LIFE_DETAIL_REGEX.find(clean)?.groupValues?.getOrNull(1)?.trim()?.let { lifeFact ->
+            found.add("preference" to lifeFact.trimEnd('.', ' '))
+        }
+
         return found.distinctBy { it.second.lowercase(Locale.US) }
     }
 
@@ -93,6 +110,7 @@ object MemoryBrainHelper {
             appendLine()
             val sections = listOf(
                 "identity" to "## Identity",
+                "relationship" to "## Relationships & Important People",
                 "work" to "## How User Works & Projects",
                 "preference" to "## Preferences",
                 "fact" to "## General Remembered Facts"
@@ -119,6 +137,7 @@ object MemoryBrainHelper {
             val line = rawLine.trim()
             when {
                 line.startsWith("## Identity") -> currentCat = "identity"
+                line.startsWith("## Relationships") -> currentCat = "relationship"
                 line.startsWith("## How User Works") -> currentCat = "work"
                 line.startsWith("## Preferences") -> currentCat = "preference"
                 line.startsWith("## General") -> currentCat = "fact"
@@ -273,15 +292,63 @@ class MemoryRepository(
     }
 
     fun logConversationTurn(userText: String, yueText: String) {
+        val cleanU = userText.trim()
+        val cleanY = yueText.trim()
         val summary = buildString {
-            if (userText.isNotBlank()) append("User: ${userText.trim()}\n")
-            if (yueText.isNotBlank()) append("Yue: ${yueText.trim()}")
+            if (cleanU.isNotBlank()) append("User: $cleanU\n")
+            if (cleanY.isNotBlank()) append("Yue: $cleanY")
         }.trim()
         if (summary.isBlank()) return
+
+        synchronized(lock) {
+            try {
+                val arr = try { JSONArray(prefs.recentConversationJson) } catch (_: Exception) { JSONArray() }
+                val existing = mutableListOf<JSONObject>()
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { existing.add(it) }
+                }
+                existing.add(
+                    JSONObject()
+                        .put("u", cleanU.take(320))
+                        .put("y", cleanY.take(360))
+                        .put("ts", System.currentTimeMillis())
+                )
+                val kept = existing.takeLast(36)
+                val outArr = JSONArray()
+                kept.forEach { outArr.put(it) }
+                prefs.recentConversationJson = outArr.toString()
+            } catch (_: Exception) {
+            }
+        }
 
         scope.launch {
             appendConversationToLocalFolder(summary)
             FirebaseBackend.logConversationToFirestore(context, prefs, summary)
+        }
+    }
+
+    fun getRecentConversationPairs(limit: Int = 10): List<Pair<String, String>> {
+        synchronized(lock) {
+            return try {
+                val arr = JSONArray(prefs.recentConversationJson)
+                val list = mutableListOf<Pair<String, String>>()
+                val start = (arr.length() - limit).coerceAtLeast(0)
+                for (i in start until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val u = o.optString("u", "").trim()
+                    val y = o.optString("y", "").trim()
+                    if (u.isNotBlank() || y.isNotBlank()) list.add(u to y)
+                }
+                list
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    fun clearConversationHistory() {
+        synchronized(lock) {
+            prefs.recentConversationJson = "[]"
         }
     }
 
@@ -324,20 +391,27 @@ class MemoryRepository(
 
     fun listMemories(): List<MemoryEntry> = getAll()
 
-    fun buildEnrichedSystemPrompt(basePrompt: String): String {
+    fun buildEnrichedSystemPrompt(
+        basePrompt: String,
+        commandHistoryStore: CommandHistoryStore? = null
+    ): String {
         val user = FirebaseBackend.currentUser(context, prefs)
-        val snapshot = getAll().take(35)
+        val snapshot = getAll().take(45)
         val activeMode = prefs.agentMode
         val folderLabel = prefs.localMemoryFolderLabel.ifBlank { "Internal notes fallback" }
-        val accState = if (YueAccessibilityService.isEnabled(context)) "Enabled" else "Off"
+        val accState = if (YueAccessibilityService.instance != null) "Connected"
+        else if (YueAccessibilityService.isEnabled(context)) "OS Enabled (Binding Pending)"
+        else "Off"
         val notifState = if (YueNotificationListener.isEnabled(context)) "Enabled" else "Off"
-        val screenReadState = if (prefs.screenReadingEnabled && ScreenCaptureManager.hasConsent) "Enabled" else "Off"
+        val screenReadState = if (ScreenCaptureManager.sessionState(prefs) == ScreenReadingSessionState.SESSION_ACTIVE) "Active" else "Off"
         val gmailState = if (prefs.gmailAccessToken.isNotBlank()) "Authorized" else "Not linked"
         val connectorCount = ConnectedAppsHelper.parseConnectors(prefs.connectedAppsJson).size
         val fullName = listOf(prefs.firstName, prefs.lastName).filter { it.isNotBlank() }.joinToString(" ")
         val alwaysMem = prefs.alwaysRememberedMemory
         val reminders = ProfileDataHelper.parseReminders(prefs.remindersJson).filter { !it.completed }.take(8)
         val routines = ProfileDataHelper.parseRoutines(prefs.routinesJson).take(6)
+        val recentTurns = getRecentConversationPairs(10)
+        val cmdContext = commandHistoryStore?.buildLiveContextBlock().orEmpty()
 
         return buildString {
             append(basePrompt.trim())
@@ -368,12 +442,22 @@ class MemoryRepository(
                 routines.forEach { rt -> append("\n- ${rt.title}: ${rt.steps}") }
             }
             if (snapshot.isNotEmpty()) {
-                append("\nRemembered user facts & workflow:")
+                append("\nRemembered user facts, relationships & workflow:")
                 for (item in snapshot) {
                     append("\n- [${item.category}] ${item.content}")
                 }
             } else if (alwaysMem.isBlank()) {
-                append("\nNo personal facts saved yet. When the user tells you their name, how they work, or asks you to remember anything, call save_memory immediately.")
+                append("\nNo personal facts saved yet. Whenever the user mentions their name, girlfriend/partner, friends, family, preferences, or feelings, call save_memory immediately.")
+            }
+            if (recentTurns.isNotEmpty()) {
+                append("\n\n[RECENT CONVERSATION MEMORY]")
+                for ((u, y) in recentTurns) {
+                    if (u.isNotBlank()) append("\nUser: $u")
+                    if (y.isNotBlank()) append("\nYue: $y")
+                }
+            }
+            if (cmdContext.isNotBlank()) {
+                append("\n\n$cmdContext")
             }
         }
     }

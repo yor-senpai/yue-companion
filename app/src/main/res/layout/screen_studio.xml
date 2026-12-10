@@ -109,54 +109,66 @@
                 android:layout_marginBottom="14dp"
                 android:orientation="horizontal">
 
-                <Button
+                <TextView
                     android:id="@+id/btnQualAuto"
-                    style="?android:attr/borderlessButtonStyle"
                     android:layout_width="0dp"
-                    android:layout_height="36dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_card_selected"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="38dp"
+                    android:paddingVertical="9dp"
                     android:text="Auto"
-                    android:textAllCaps="false"
                     android:textColor="@color/text_primary"
                     android:textSize="11.5sp" />
 
-                <Button
+                <TextView
                     android:id="@+id/btnQualLow"
-                    style="?android:attr/borderlessButtonStyle"
                     android:layout_width="0dp"
-                    android:layout_height="36dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="38dp"
+                    android:paddingVertical="9dp"
                     android:text="Low"
-                    android:textAllCaps="false"
                     android:textColor="@color/text_secondary"
                     android:textSize="11.5sp" />
 
-                <Button
+                <TextView
                     android:id="@+id/btnQualBalanced"
-                    style="?android:attr/borderlessButtonStyle"
                     android:layout_width="0dp"
-                    android:layout_height="36dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="38dp"
+                    android:paddingVertical="9dp"
                     android:text="Balanced"
-                    android:textAllCaps="false"
                     android:textColor="@color/text_secondary"
                     android:textSize="11.5sp" />
 
-                <Button
+                <TextView
                     android:id="@+id/btnQualHigh"
-                    style="?android:attr/borderlessButtonStyle"
                     android:layout_width="0dp"
-                    android:layout_height="36dp"
+                    android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="38dp"
+                    android:paddingVertical="9dp"
                     android:text="High"
-                    android:textAllCaps="false"
                     android:textColor="@color/text_secondary"
                     android:textSize="11.5sp" />
             </LinearLayout>
@@ -200,54 +212,66 @@
                     android:layout_marginBottom="8dp"
                     android:orientation="horizontal">
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnClipIdle"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="36dp"
+                        android:paddingVertical="8dp"
                         android:text="Idle"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_primary"
                         android:textSize="11sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnClipListen"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="36dp"
+                        android:paddingVertical="8dp"
                         android:text="Listening"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnClipThink"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="36dp"
+                        android:paddingVertical="8dp"
                         android:text="Thinking"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnClipSpeak"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="36dp"
+                        android:paddingVertical="8dp"
                         android:text="Speaking"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -257,81 +281,99 @@
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnClipNod"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="36dp"
+                        android:paddingVertical="8dp"
                         android:text="Nod"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnClipWave"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="36dp"
+                        android:paddingVertical="8dp"
                         android:text="Wave"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnClipConfident"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="36dp"
+                        android:paddingVertical="8dp"
                         android:text="Confident"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnClipDance"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="36dp"
+                        android:paddingVertical="8dp"
                         android:text="Dance Clip"
-                        android:textAllCaps="false"
                         android:textColor="@color/accent_lavender"
                         android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
 
             <!-- Import / Reset Buttons -->
-            <Button
+            <TextView
                 android:id="@+id/btnStudioImportVrm"
-                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="wrap_content"
                 android:layout_marginBottom="8dp"
                 android:background="@drawable/bg_yue_btn_violet"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="44dp"
+                android:paddingVertical="11dp"
                 android:text="Import VRM / GLB Model"
-                android:textAllCaps="false"
                 android:textColor="#FFFFFF"
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
-            <Button
+            <TextView
                 android:id="@+id/btnStudioResetVrm"
-                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="match_parent"
-                android:layout_height="38dp"
+                android:layout_height="wrap_content"
                 android:background="@drawable/bg_yue_glass_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="40dp"
+                android:paddingVertical="10dp"
                 android:text="Reset to Default Yue VRM"
-                android:textAllCaps="false"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>

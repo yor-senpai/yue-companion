@@ -59,6 +59,18 @@ object ScreenCaptureManager {
     private var activeProjectionCallback: MediaProjection.Callback? = null
 
     @Volatile
+    private var persistentDisplay: VirtualDisplay? = null
+
+    @Volatile
+    private var persistentReader: ImageReader? = null
+
+    @Volatile
+    private var latestFrameJpeg: ByteArray? = null
+
+    @Volatile
+    private var latestFrameTimestampMs: Long = 0L
+
+    @Volatile
     private var lastCaptureError: String = ""
 
     @Volatile
@@ -67,7 +79,7 @@ object ScreenCaptureManager {
     val hasConsent: Boolean
         get() = activeProjection != null || (consentResultCode == Activity.RESULT_OK && consentDataIntent != null)
 
-    fun hasActiveSession(): Boolean = activeProjection != null || hasConsent
+    fun hasActiveSession(): Boolean = activeProjection != null && YueAgentForegroundService.isProjectionForegroundActive
 
     fun sessionState(prefs: Prefs): ScreenReadingSessionState {
         return when {
@@ -135,10 +147,13 @@ object ScreenCaptureManager {
     }
 
     private fun stopProjectionLocked() {
+        releaseVirtualDisplayLocked()
         val proj = activeProjection
         val cb = activeProjectionCallback
         activeProjection = null
         activeProjectionCallback = null
+        latestFrameJpeg = null
+        latestFrameTimestampMs = 0L
         if (proj != null) {
             if (cb != null) {
                 try {
@@ -153,9 +168,26 @@ object ScreenCaptureManager {
         }
     }
 
+    private fun releaseVirtualDisplayLocked() {
+        try {
+            persistentDisplay?.release()
+        } catch (_: Exception) {
+        }
+        persistentDisplay = null
+        try {
+            persistentReader?.setOnImageAvailableListener(null, null)
+            persistentReader?.close()
+        } catch (_: Exception) {
+        }
+        persistentReader = null
+    }
+
     private fun ensureActiveProjection(context: Context): MediaProjection? {
         synchronized(projectionLock) {
-            activeProjection?.let { return it }
+            activeProjection?.let { existing ->
+                ensurePersistentVirtualDisplayLocked(context, existing)
+                return existing
+            }
             val code = consentResultCode
             val data = consentDataIntent ?: return null
             val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
@@ -175,13 +207,17 @@ object ScreenCaptureManager {
                 val cb = object : MediaProjection.Callback() {
                     override fun onStop() {
                         synchronized(projectionLock) {
+                            releaseVirtualDisplayLocked()
                             if (activeProjection === proj) {
                                 activeProjection = null
                                 activeProjectionCallback = null
                             }
                             consentResultCode = Activity.RESULT_CANCELED
                             consentDataIntent = null
+                            latestFrameJpeg = null
+                            latestFrameTimestampMs = 0L
                         }
+                        YueAgentForegroundService.stopProjectionOnly(context.applicationContext)
                         onSessionStateChanged?.invoke(false)
                     }
                 }
@@ -189,6 +225,7 @@ object ScreenCaptureManager {
                 activeProjection = proj
                 activeProjectionCallback = cb
                 lastCaptureError = ""
+                ensurePersistentVirtualDisplayLocked(context, proj)
                 proj
             } catch (e: Exception) {
                 lastCaptureError = e.message ?: "MediaProjection init failed"
@@ -197,6 +234,66 @@ object ScreenCaptureManager {
                 null
             }
         }
+    }
+
+    private fun ensurePersistentVirtualDisplayLocked(context: Context, projection: MediaProjection) {
+        if (persistentDisplay != null && persistentReader != null) return
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealMetrics(metrics)
+        val scale = if (metrics.widthPixels > 720) 720f / metrics.widthPixels else 1f
+        val width = (metrics.widthPixels * scale).toInt().coerceAtLeast(360)
+        val height = (metrics.heightPixels * scale).toInt().coerceAtLeast(640)
+        val density = metrics.densityDpi
+
+        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        reader.setOnImageAvailableListener({ r ->
+            val image = try {
+                r.acquireLatestImage()
+            } catch (_: Exception) {
+                null
+            } ?: return@setOnImageAvailableListener
+
+            try {
+                val plane = image.planes[0]
+                val buffer = plane.buffer
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val rowPadding = rowStride - pixelStride * width
+                val bmp = Bitmap.createBitmap(
+                    width + rowPadding / pixelStride,
+                    height,
+                    Bitmap.Config.ARGB_8888
+                )
+                bmp.copyPixelsFromBuffer(buffer)
+                val cropped = Bitmap.createBitmap(bmp, 0, 0, width, height)
+                bmp.recycle()
+
+                val baos = ByteArrayOutputStream()
+                cropped.compress(Bitmap.CompressFormat.JPEG, 78, baos)
+                cropped.recycle()
+                latestFrameJpeg = baos.toByteArray()
+                latestFrameTimestampMs = System.currentTimeMillis()
+            } catch (e: Exception) {
+                lastCaptureError = e.message ?: "Image decode failed"
+            } finally {
+                image.close()
+            }
+        }, Handler(Looper.getMainLooper()))
+
+        val vDisplay = projection.createVirtualDisplay(
+            "YueScreenShare",
+            width,
+            height,
+            density,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader.surface,
+            null,
+            Handler(Looper.getMainLooper())
+        )
+        persistentReader = reader
+        persistentDisplay = vDisplay
     }
 
     fun captureAndAnalyze(context: Context, prefs: Prefs, question: String): AgentActionResult {
@@ -266,86 +363,22 @@ object ScreenCaptureManager {
     }
 
     private fun captureSingleScreenJpeg(context: Context): ByteArray? {
-        val projection = ensureActiveProjection(context) ?: return null
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        wm.defaultDisplay.getRealMetrics(metrics)
-        val scale = if (metrics.widthPixels > 720) 720f / metrics.widthPixels else 1f
-        val width = (metrics.widthPixels * scale).toInt().coerceAtLeast(360)
-        val height = (metrics.heightPixels * scale).toInt().coerceAtLeast(640)
-        val density = metrics.densityDpi
-
-        var reader: ImageReader? = null
-        var vDisplay: VirtualDisplay? = null
-        val outRef = AtomicReference<ByteArray?>(null)
-        val latch = CountDownLatch(1)
-
-        try {
-            reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-            reader.setOnImageAvailableListener({ r ->
-                if (outRef.get() != null) return@setOnImageAvailableListener
-                val image = try {
-                    r.acquireLatestImage()
-                } catch (_: Exception) {
-                    null
-                } ?: return@setOnImageAvailableListener
-
-                try {
-                    val plane = image.planes[0]
-                    val buffer = plane.buffer
-                    val pixelStride = plane.pixelStride
-                    val rowStride = plane.rowStride
-                    val rowPadding = rowStride - pixelStride * width
-                    val bmp = Bitmap.createBitmap(
-                        width + rowPadding / pixelStride,
-                        height,
-                        Bitmap.Config.ARGB_8888
-                    )
-                    bmp.copyPixelsFromBuffer(buffer)
-                    val cropped = Bitmap.createBitmap(bmp, 0, 0, width, height)
-                    bmp.recycle()
-
-                    val baos = ByteArrayOutputStream()
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 78, baos)
-                    cropped.recycle()
-                    outRef.set(baos.toByteArray())
-                } catch (e: Exception) {
-                    lastCaptureError = e.message ?: "Image decode failed"
-                } finally {
-                    image.close()
-                    latch.countDown()
-                }
-            }, Handler(Looper.getMainLooper()))
-
-            vDisplay = projection.createVirtualDisplay(
-                "YueScreenRead",
-                width,
-                height,
-                density,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader.surface,
-                null,
-                Handler(Looper.getMainLooper())
-            )
-            latch.await(2600L, TimeUnit.MILLISECONDS)
-        } catch (e: Exception) {
-            lastCaptureError = e.message ?: "VirtualDisplay failed"
-            stopProjectionSession()
-            return null
-        } finally {
-            try {
-                vDisplay?.release()
-            } catch (_: Exception) {
+        ensureActiveProjection(context) ?: return null
+        val waitUntil = System.currentTimeMillis() + 1800L
+        while (System.currentTimeMillis() < waitUntil) {
+            val frame = latestFrameJpeg
+            val ageMs = System.currentTimeMillis() - latestFrameTimestampMs
+            if (frame != null && ageMs <= 4500L) {
+                return frame
             }
             try {
-                reader?.close()
-            } catch (_: Exception) {
+                Thread.sleep(100L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
             }
-            // Do NOT stop activeProjection after 1 screenshot so repeat Screen Reading works!
         }
-        return outRef.get()
+        return latestFrameJpeg
     }
 
     private fun analyzeWithGeminiVision(

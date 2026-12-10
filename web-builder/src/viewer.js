@@ -128,15 +128,15 @@ function createContactShadowMesh() {
 
 function getEffectivePixelRatio(profile) {
   const nativeDpr = window.devicePixelRatio || 1;
-  return Math.max(0.45, Math.min(nativeDpr, profile.maxDpr) * profile.resolutionScale);
+  return Math.max(0.75, Math.min(nativeDpr, profile.maxDpr) * profile.resolutionScale);
 }
 
 function getInitialLoadTextureCap() {
   if (initialDeviceTier === 'LOW' || initialLowMem) {
-    return Math.min(512, webGlMaxTex);
+    return Math.min(1024, webGlMaxTex);
   }
   if (initialDeviceTier === 'MEDIUM') {
-    return Math.min(1024, webGlMaxTex);
+    return Math.min(1536, webGlMaxTex);
   }
   return Math.min(2048, webGlMaxTex);
 }
@@ -445,8 +445,8 @@ function applyCameraFraming(mode = cameraMode) {
     defaultCamPos.set(0, headRefY * 0.99, headRefY * 0.72);
     defaultTarget.set(0, headRefY * 0.96, 0);
   } else {
-    defaultCamPos.set(0, headRefY * 0.93, headRefY * 1.40);
-    defaultTarget.set(0, headRefY * 0.87, 0);
+    defaultCamPos.set(0, headRefY * 0.94, headRefY * 1.32);
+    defaultTarget.set(0, headRefY * 0.89, 0);
   }
   camera.position.copy(defaultCamPos);
   if (controls) {

@@ -64,20 +64,22 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
-        <Button
+        <TextView
             android:id="@+id/btnChatLiveToggle"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
             android:background="@drawable/bg_yue_btn_violet"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="12dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="34dp"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="7dp"
             android:text="Live"
-            android:textAllCaps="false"
             android:textColor="#FFFFFF"
-            android:textSize="11.5sp" />
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/btnChatClear"
@@ -128,17 +130,18 @@
             android:textColor="@color/accent_lavender"
             android:textSize="11.5sp" />
 
-        <Button
+        <TextView
             android:id="@+id/btnChatRetry"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="wrap_content"
-            android:layout_height="26dp"
+            android:layout_height="wrap_content"
             android:background="@drawable/bg_yue_glass_pill"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="10dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="30dp"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="5dp"
             android:text="Retry"
-            android:textAllCaps="false"
             android:textColor="@color/text_primary"
             android:textSize="11sp"
             android:visibility="gone" />
@@ -222,47 +225,50 @@
             android:gravity="center"
             android:orientation="horizontal">
 
-            <Button
+            <TextView
                 android:id="@+id/btnChatNavOrb"
-                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="wrap_content"
                 android:layout_marginEnd="6dp"
                 android:background="@drawable/bg_yue_glass_pill"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingHorizontal="12dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="34dp"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="7dp"
                 android:text="Orb View"
-                android:textAllCaps="false"
                 android:textColor="@color/text_secondary"
                 android:textSize="11.5sp" />
 
-            <Button
+            <TextView
                 android:id="@+id/btnChatNavLive"
-                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="wrap_content"
                 android:layout_marginEnd="6dp"
                 android:background="@drawable/bg_yue_glass_pill"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingHorizontal="12dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="34dp"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="7dp"
                 android:text="Live VRM"
-                android:textAllCaps="false"
                 android:textColor="@color/text_secondary"
                 android:textSize="11.5sp" />
 
-            <Button
+            <TextView
                 android:id="@+id/btnChatNavProfile"
-                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="wrap_content"
                 android:background="@drawable/bg_yue_glass_pill"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingHorizontal="12dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="34dp"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="7dp"
                 android:text="Profile"
-                android:textAllCaps="false"
                 android:textColor="@color/text_secondary"
                 android:textSize="11.5sp" />
         </LinearLayout>

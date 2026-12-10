@@ -95,13 +95,16 @@ class YueAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Smart selector for music search pages (Spotify, YouTube Music, YouTube, Apple Music, etc.):
-     * finds the actual clickable track/song row or Play button rather than tapping Search bars or nav tabs.
+     * Smart selector for music & YouTube search pages (YouTube, Spotify, YouTube Music, Apple Music, etc.):
+     * finds clickable track/video rows or Play buttons rather than tapping Search bars, Shorts, ads, or nav tabs.
+     * Supports selecting nth result (resultIndex) and skipping previously tried labels for "play another one".
      */
     fun clickMusicSearchResult(
         songTitle: String,
         artist: String = "",
-        expectedPackage: String? = null
+        expectedPackage: String? = null,
+        resultIndex: Int = 0,
+        excludeLabels: Set<String> = emptySet()
     ): Pair<Boolean, String> {
         if (automationCancelled) return false to "Screen automation stopped by user."
         val root = rootInActiveWindow ?: return false to "No active window visible"
@@ -110,7 +113,6 @@ class YueAccessibilityService : AccessibilityService() {
             fgPkg.isNotBlank() &&
             !fgPkg.equals(expectedPackage, ignoreCase = true)
         ) {
-            // Allow YouTube if YT Music redirected or chooser opened, otherwise still try clicking on visible player
             val bothMusic = fgPkg.contains("music", true) || fgPkg.contains("spotify", true) || fgPkg.contains("youtube", true)
             if (!bothMusic) {
                 safeRecycle(root)
@@ -124,14 +126,20 @@ class YueAccessibilityService : AccessibilityService() {
         val cleanArtist = artist.trim().lowercase(Locale.US)
         val titleWords = cleanTitle.split(Regex("\\s+")).filter { it.length >= 2 }
 
-        var bestNode: AccessibilityNodeInfo? = null
-        var bestScore = Int.MIN_VALUE
-        var bestLabel = ""
+        data class ScoredCandidate(
+            val node: AccessibilityNodeInfo,
+            val score: Int,
+            val label: String,
+            val top: Int
+        )
+
+        val scoredCandidates = mutableListOf<ScoredCandidate>()
+        val seenLabels = HashSet<String>()
 
         val navIgnore = setOf(
             "home", "search", "your library", "library", "explore", "samples",
             "shorts", "subscriptions", "premium", "create", "back", "clear", "voice search",
-            "filters", "more options", "account"
+            "filters", "more options", "account", "cast", "notifications", "you"
         )
 
         for (n in nodes) {
@@ -139,7 +147,6 @@ class YueAccessibilityService : AccessibilityService() {
             val rect = Rect()
             n.getBoundsInScreen(rect)
             if (rect.width() < 24 || rect.height() < 24) continue
-            // Skip bottom nav bar
             if (rect.top > (screenH * 0.89).toInt()) continue
 
             val ownText = n.text?.toString()?.trim().orEmpty()
@@ -151,8 +158,10 @@ class YueAccessibilityService : AccessibilityService() {
             val ownLow = ownText.lowercase(Locale.US)
             val descLow = ownDesc.lowercase(Locale.US)
             if (navIgnore.contains(ownLow) || navIgnore.contains(descLow)) continue
-            // Skip top search bar box
             if (rect.top < (screenH * 0.14).toInt() && (combined.contains("search") && !combined.contains("top result"))) {
+                continue
+            }
+            if (combined.startsWith("sponsored") || combined.contains("ad ·") || ownLow == "ad") {
                 continue
             }
 
@@ -176,39 +185,78 @@ class YueAccessibilityService : AccessibilityService() {
                     score += 65
                 }
             }
-            if (combined.contains("song") || combined.contains("top result") || combined.contains("track")) {
+            if (combined.contains("song") || combined.contains("top result") || combined.contains("track") ||
+                combined.contains("official") || combined.contains("video") || combined.contains("views")
+            ) {
                 score += 18
             }
-            if (rect.top in (screenH * 0.16).toInt()..(screenH * 0.72).toInt()) {
+            if (rect.top in (screenH * 0.16).toInt()..(screenH * 0.78).toInt()) {
                 score += 12
             }
 
-            if (score > bestScore && score >= 60) {
-                bestScore = score
-                bestNode = n
-                bestLabel = combined.take(65)
+            if (score >= 60) {
+                val labelKey = combined.take(65)
+                if (seenLabels.add(labelKey)) {
+                    scoredCandidates.add(ScoredCandidate(n, score, labelKey, rect.top))
+                }
             }
         }
 
-        if (bestNode == null) {
+        val ordered = scoredCandidates
+            .sortedWith(compareByDescending<ScoredCandidate> { it.score }.thenBy { it.top })
+            .filter { cand -> excludeLabels.none { prev -> prev.equals(cand.label, ignoreCase = true) } }
+
+        val fallbackList = if (ordered.isNotEmpty()) ordered else scoredCandidates.sortedByDescending { it.score }
+        val picked = fallbackList.getOrNull(resultIndex.coerceIn(0, (fallbackList.size - 1).coerceAtLeast(0)))
+
+        if (picked == null) {
             recycleAll(nodes)
-            return false to "No matching clickable track row or Play button for '$songTitle' in $fgPkg"
+            return false to "No matching clickable track or video result for '$songTitle' in $fgPkg"
         }
 
-        val clickable = findClickableAncestor(bestNode) ?: bestNode
+        val clickable = findClickableAncestor(picked.node) ?: picked.node
         var clicked = clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         if (!clicked) {
             val rect = Rect()
-            bestNode.getBoundsInScreen(rect)
+            picked.node.getBoundsInScreen(rect)
             if (rect.width() > 0 && rect.height() > 0) {
                 clicked = tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
             }
         }
         recycleAll(nodes)
         return if (clicked) {
-            true to "Tapped result '$bestLabel' in $fgPkg"
+            true to "Tapped result '${picked.label}' in $fgPkg"
         } else {
-            false to "Found '$bestLabel' but click action was rejected"
+            false to "Found '${picked.label}' but click action was rejected"
+        }
+    }
+
+    /**
+     * Searches inside the currently foregrounded app by locating an active search field
+     * or tapping a visible Search button first, typing the query, and submitting IME Enter.
+     */
+    fun searchInForegroundApp(query: String): Pair<Boolean, String> {
+        if (automationCancelled) return false to "Screen automation stopped by user."
+        val clean = query.trim()
+        if (clean.isBlank()) return false to "Empty search query"
+
+        var (typed, msg) = typeIntoField("search", clean)
+        if (!typed) {
+            val (openedSearch, _) = clickByTarget("Search")
+            if (openedSearch) {
+                android.os.SystemClock.sleep(500L)
+                val secondTry = typeIntoField("", clean)
+                typed = secondTry.first
+                msg = secondTry.second
+            }
+        }
+        if (typed && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            clickByTarget("Search")
+        }
+        return if (typed) {
+            true to "Searched '$clean' on screen ($msg)"
+        } else {
+            false to "Could not find a search box on current screen ($msg)"
         }
     }
 
@@ -508,6 +556,24 @@ class YueAccessibilityService : AccessibilityService() {
                 if (splitter.next().equals(expected, ignoreCase = true)) return true
             }
             return false
+        }
+
+        enum class ConnectionStatus {
+            CONNECTED,
+            OS_ENABLED_BINDING_PENDING,
+            DISABLED_BY_ANDROID,
+            OFF
+        }
+
+        fun reconcileState(context: Context, prefs: Prefs): ConnectionStatus {
+            val osEnabled = isEnabled(context)
+            val bound = instance != null
+            return when {
+                bound -> ConnectionStatus.CONNECTED
+                osEnabled -> ConnectionStatus.OS_ENABLED_BINDING_PENDING
+                prefs.screenControlEnabled -> ConnectionStatus.DISABLED_BY_ANDROID
+                else -> ConnectionStatus.OFF
+            }
         }
     }
 }

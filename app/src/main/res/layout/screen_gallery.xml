@@ -38,19 +38,21 @@
             android:textSize="16sp"
             android:textStyle="bold" />
 
-        <Button
+        <TextView
             android:id="@+id/btnGalleryImport"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="wrap_content"
             android:background="@drawable/bg_yue_btn_violet"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="34dp"
             android:paddingHorizontal="14dp"
+            android:paddingVertical="7dp"
             android:text="+ Import"
-            android:textAllCaps="false"
             android:textColor="#FFFFFF"
-            android:textSize="12sp" />
+            android:textSize="12sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <View

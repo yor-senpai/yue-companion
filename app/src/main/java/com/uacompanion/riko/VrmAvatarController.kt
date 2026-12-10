@@ -249,12 +249,13 @@ class VrmAvatarController(
         if (!isViewerReady) {
             lastLoadedModelKey = modelKey
             val q = prefs.vrmQuality.title
+            val aaFlag = if (cap.tier != CapabilityTier.LOW || !cap.isLowMemory) 1 else 0
             val encodedAvatar = Uri.encode(targetModelUrl)
             val encodedName = Uri.encode(targetName)
             val pageUrl =
                 "https://appassets.androidplatform.net/assets/web/index.html" +
                     "?quality=$q&deviceTier=${cap.tier.name}&lowMem=${if (cap.isLowMemory) 1 else 0}" +
-                    "&thermal=${cap.thermalSeverity}&avatar=$encodedAvatar&avatarName=$encodedName"
+                    "&thermal=${cap.thermalSeverity}&aa=$aaFlag&avatar=$encodedAvatar&avatarName=$encodedName"
             webView?.loadUrl(pageUrl)
         } else if (modelKey != lastLoadedModelKey) {
             lastLoadedModelKey = modelKey

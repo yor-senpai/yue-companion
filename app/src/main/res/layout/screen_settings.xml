@@ -118,18 +118,43 @@
                     android:id="@+id/swSetHeyYue"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Hey Yue Wake Readiness"
+                    android:text="Hey Yue Wake Word (Offline ~37MB AI)"
                     android:textColor="@color/text_primary"
                     android:textSize="12.5sp" />
 
-                <TextView
-                    android:id="@+id/tvSetHeyYueStatus"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="4dp"
-                    android:text="Status: Off"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="11sp" />
+                    android:layout_marginBottom="6dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvSetHeyYueStatus"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Status: Off"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/btnSetTestWake"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="32dp"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="6dp"
+                        android:text="Test Wake"
+                        android:textColor="@color/accent_lavender"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/swSetBackgroundAssistant"
@@ -198,17 +223,40 @@
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
 
-                    <Button
-                        android:id="@+id/btnSetReauthScreenReading"
-                        style="?android:attr/borderlessButtonStyle"
+                    <TextView
+                        android:id="@+id/btnSetStopScreenReading"
                         android:layout_width="wrap_content"
-                        android:layout_height="28dp"
-                        android:background="@drawable/bg_yue_btn_violet"
-                        android:paddingHorizontal="10dp"
-                        android:text="Re-authorize Capture"
-                        android:textAllCaps="false"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_yue_btn_danger"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="32dp"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="6dp"
+                        android:text="Stop Share"
                         android:textColor="#FFFFFF"
-                        android:textSize="10.5sp"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/btnSetReauthScreenReading"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_yue_btn_violet"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="32dp"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="6dp"
+                        android:text="Re-authorize Capture"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
                         android:visibility="gone" />
                 </LinearLayout>
 
@@ -236,17 +284,22 @@
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnSetOpenAccessibility"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="wrap_content"
-                        android:layout_height="28dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
                         android:background="@drawable/bg_yue_glass_pill"
-                        android:paddingHorizontal="10dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="32dp"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="6dp"
                         android:text="Open Settings"
-                        android:textAllCaps="false"
                         android:textColor="@color/accent_lavender"
-                        android:textSize="10.5sp"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
                         android:visibility="gone" />
                 </LinearLayout>
 
@@ -281,30 +334,40 @@
                     android:layout_marginTop="8dp"
                     android:orientation="horizontal">
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnSetGrantMic"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="9dp"
                         android:text="Mic Permission"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_primary"
-                        android:textSize="11sp" />
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnSetConnectApps"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="9dp"
                         android:text="Gmail &amp; Webhooks"
-                        android:textAllCaps="false"
                         android:textColor="@color/accent_lavender"
-                        android:textSize="11sp" />
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -340,41 +403,50 @@
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnThemeMidnight"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="36dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_quality_card_selected"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingVertical="9dp"
                         android:text="Midnight"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_primary"
                         android:textSize="11.5sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnThemeObsidian"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="36dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_quality_card"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingVertical="9dp"
                         android:text="Obsidian"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_secondary"
                         android:textSize="11.5sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnThemeDusk"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="36dp"
+                        android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:background="@drawable/bg_quality_card"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingVertical="9dp"
                         android:text="Soft Dusk"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_secondary"
                         android:textSize="11.5sp" />
                 </LinearLayout>
@@ -409,41 +481,50 @@
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnOrbLow"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_quality_card"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingVertical="9dp"
                         android:text="Low"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_secondary"
                         android:textSize="11.5sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnOrbBalanced"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_quality_card_selected"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingVertical="9dp"
                         android:text="Balanced"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_primary"
                         android:textSize="11.5sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnOrbHigh"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:background="@drawable/bg_quality_card"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingVertical="9dp"
                         android:text="High"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_secondary"
                         android:textSize="11.5sp" />
                 </LinearLayout>
@@ -513,30 +594,36 @@
                     android:layout_marginTop="8dp"
                     android:orientation="horizontal">
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnSetTestBackend"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingVertical="9dp"
                         android:text="Check Backend"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_primary"
-                        android:textSize="11sp" />
+                        android:textSize="11.5sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnSetOpenMonitor"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingVertical="9dp"
                         android:text="System Monitor"
-                        android:textAllCaps="false"
                         android:textColor="@color/accent_lavender"
-                        android:textSize="11sp" />
+                        android:textSize="11.5sp" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -579,30 +666,36 @@
                     android:layout_marginTop="10dp"
                     android:orientation="horizontal">
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnSetOpenLiveVrm"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingVertical="9dp"
                         android:text="Live Model"
-                        android:textAllCaps="false"
                         android:textColor="@color/text_primary"
-                        android:textSize="11sp" />
+                        android:textSize="11.5sp" />
 
-                    <Button
+                    <TextView
                         android:id="@+id/btnSetOpenStudio"
-                        style="?android:attr/borderlessButtonStyle"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:background="@drawable/bg_yue_glass_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="38dp"
+                        android:paddingVertical="9dp"
                         android:text="3D Studio"
-                        android:textAllCaps="false"
                         android:textColor="@color/accent_lavender"
-                        android:textSize="11sp" />
+                        android:textSize="11.5sp" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>

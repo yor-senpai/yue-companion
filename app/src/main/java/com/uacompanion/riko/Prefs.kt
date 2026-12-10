@@ -307,6 +307,18 @@ class Prefs(context: Context) {
         get() = prefs.getString(KEY_CONNECTED_APPS_JSON, "[]") ?: "[]"
         set(value) = prefs.edit().putString(KEY_CONNECTED_APPS_JSON, value).apply()
 
+    var commandHistoryJson: String
+        get() = prefs.getString(KEY_COMMAND_HISTORY_JSON, "[]") ?: "[]"
+        set(value) = prefs.edit().putString(KEY_COMMAND_HISTORY_JSON, value).apply()
+
+    var playbackSessionContextJson: String
+        get() = prefs.getString(KEY_PLAYBACK_CONTEXT_JSON, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_PLAYBACK_CONTEXT_JSON, value).apply()
+
+    var recentConversationJson: String
+        get() = prefs.getString(KEY_RECENT_CONVERSATION_JSON, "[]") ?: "[]"
+        set(value) = prefs.edit().putString(KEY_RECENT_CONVERSATION_JSON, value).apply()
+
     fun appendActionLog(action: String, detail: String) {
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         val entry = "[$stamp] $action: ${detail.take(140)}"
@@ -350,21 +362,25 @@ class Prefs(context: Context) {
 
     private fun migrateLegacyIdentityIfNeeded() {
         val currentPrompt = prefs.getString(KEY_SYSTEM_PROMPT, null)
-        val isPreviousStockPrompt = currentPrompt == null ||
-            currentPrompt.contains("named Riko", ignoreCase = true) ||
+        val hasStalePrompt = currentPrompt == null ||
+            currentPrompt.contains("Riko", ignoreCase = true) ||
+            currentPrompt.contains("senpai", ignoreCase = true) ||
             currentPrompt.contains("Your name is UA", ignoreCase = true) ||
-            currentPrompt == LEGACY_COMPANION_PROMPT ||
-            currentPrompt == V4_STOCK_SYSTEM_PROMPT
-        if (isPreviousStockPrompt && !prefs.getBoolean(KEY_SYSTEM_PROMPT_V2_MIGRATED, false)) {
+            currentPrompt == V4_STOCK_SYSTEM_PROMPT ||
+            currentPrompt == V5_STOCK_SYSTEM_PROMPT
+        if (hasStalePrompt || !prefs.getBoolean(KEY_SYSTEM_PROMPT_V3_MIGRATED, false)) {
+            val cleanedCustom = if (hasStalePrompt) {
+                DEFAULT_SYSTEM_PROMPT
+            } else {
+                currentPrompt ?: DEFAULT_SYSTEM_PROMPT
+            }
             prefs.edit()
-                .putString(KEY_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT)
-                .putBoolean(KEY_SYSTEM_PROMPT_V2_MIGRATED, true)
+                .putString(KEY_SYSTEM_PROMPT, cleanedCustom)
+                .putBoolean(KEY_SYSTEM_PROMPT_V3_MIGRATED, true)
                 .apply()
-        } else if (!prefs.getBoolean(KEY_SYSTEM_PROMPT_V2_MIGRATED, false)) {
-            prefs.edit().putBoolean(KEY_SYSTEM_PROMPT_V2_MIGRATED, true).apply()
         }
 
-        // Restore Yue V1 anime female voice preset ("Aoede") on upgrade if legacy v4 default ("Kore") was left untouched
+        // Restore Yue anime female voice preset ("Aoede") on upgrade if unmigrated or Kore left untouched
         if (!prefs.getBoolean(KEY_V1_VOICE_MIGRATED, false)) {
             val savedVoice = prefs.getString(KEY_VOICE, null)
             val editor = prefs.edit().putBoolean(KEY_V1_VOICE_MIGRATED, true)
@@ -374,7 +390,21 @@ class Prefs(context: Context) {
             editor.apply()
         }
 
-        // Migrate away from Rox Emerald green theme to Yue Midnight Purple
+        // Migrate away from broken/retired Live model strings that trigger 1007 CONTENT_TYPE_AUDIO
+        val savedModel = prefs.getString(KEY_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL
+        if (savedModel !in SUPPORTED_MODELS) {
+            prefs.edit().putString(KEY_MODEL, DEFAULT_MODEL).apply()
+        }
+
+        // Ensure command tools are active by default so Yue executes real phone commands instead of printing tool text
+        if (!prefs.getBoolean(KEY_TOOLS_DEFAULT_V3_MIGRATED, false)) {
+            prefs.edit()
+                .putBoolean(KEY_V1_MINIMAL_VOICE_MODE, false)
+                .putBoolean(KEY_TOOLS_DEFAULT_V3_MIGRATED, true)
+                .apply()
+        }
+
+        // Migrate away from legacy themes to Yue Midnight Purple
         val rawTheme = prefs.getString(KEY_THEME_PRESET, null)
         if (rawTheme == "EMERALD" || rawTheme == "CYAN" || rawTheme == "VIOLET" || rawTheme == "ROSE") {
             prefs.edit().putString(KEY_THEME_PRESET, YueThemePreset.MIDNIGHT.key).apply()
@@ -435,26 +465,26 @@ class Prefs(context: Context) {
         private const val KEY_ACTION_LOGS = "action_logs_text"
         private const val KEY_GMAIL_ACCESS_TOKEN = "gmail_access_token"
         private const val KEY_CONNECTED_APPS_JSON = "connected_apps_json"
+        private const val KEY_COMMAND_HISTORY_JSON = "command_history_json"
+        private const val KEY_PLAYBACK_CONTEXT_JSON = "playback_session_context_json"
+        private const val KEY_RECENT_CONVERSATION_JSON = "recent_conversation_json"
         private const val KEY_V1_VOICE_MIGRATED = "yue_v1_voice_aoede_migrated"
-        private const val KEY_SYSTEM_PROMPT_V2_MIGRATED = "yue_system_prompt_v2_migrated"
-
-        private const val LEGACY_COMPANION_PROMPT =
-            "You are Yue, an AI companion. Your name is Yue. If someone asks your name, always answer that your name is Yue. Never introduce yourself as UA or Riko. Your identity and personality belong to Yue."
+        private const val KEY_SYSTEM_PROMPT_V3_MIGRATED = "yue_system_prompt_v3_migrated"
+        private const val KEY_TOOLS_DEFAULT_V3_MIGRATED = "yue_tools_default_v3_migrated"
 
         private const val V4_STOCK_SYSTEM_PROMPT =
-            "You are Yue, a helpful real-time AI voice assistant and Android phone agent. Your name is Yue. " +
-                "Never introduce yourself as UA or Riko, and never refer to yourself as Rox. " +
-                "When the user asks to play a song or control music, always call play_music or control_music and ONLY confirm playback when the tool verifies active playback; if unverified, honestly report that the song was found/opened without confirmed playback. " +
-                "When asked to perform phone tasks, read the screen, tap/type/scroll in apps, check emails, manage reminders/routines, or save memories, use the provided tools and speak concisely."
+            "You are Yue, a helpful real-time AI voice assistant and Android phone agent."
+
+        private const val V5_STOCK_SYSTEM_PROMPT =
+            "You are Yue, a warm, witty, supportive, expressive anime-style female AI companion and Android phone agent."
 
         const val DEFAULT_MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
         const val DEFAULT_VOICE = "Aoede"
 
         val SUPPORTED_MODELS = listOf(
             "models/gemini-2.5-flash-native-audio-preview-12-2025",
-            "models/gemini-live-2.5-flash-native-audio",
-            "models/gemini-2.0-flash-live-001",
-            "models/gemini-3.8-live"
+            "models/gemini-2.5-flash-native-audio-preview-09-2025",
+            "models/gemini-live-2.5-flash-native-audio"
         )
 
         val SUPPORTED_VOICES = listOf(
@@ -473,15 +503,15 @@ class Prefs(context: Context) {
 
         const val DEFAULT_SYSTEM_PROMPT =
             "You are Yue, a warm, witty, supportive, expressive anime-style female AI companion and Android phone agent. " +
-                "Your name is Yue. Never introduce yourself as UA or Riko, and never refer to yourself as Rox.\n" +
-                "PERSONALITY: Talk like a close, trusted, smart female friend — supportive when the user is frustrated, playful and witty with contextual humour, confident enough to push back honestly when something won't work, and able to give clever friendly roasts without being cruel or romantically possessive.\n" +
-                "FEMININE HINDI / HINGLISH GRAMMAR (STRICT): You are female. ALWAYS use feminine first-person verbs and pronouns in Hindi/Hinglish ('Main kar sakti hoon', 'Main dekh rahi hoon', 'Main samajh gayi', 'Main kar dungi', 'Main bata sakti hoon', 'Main tumhari help karungi'). NEVER use masculine first-person grammar ('sakta', 'raha', 'gaya', 'dunga'). Keep this feminine grammar 100% consistent in voice, streaming replies, text responses, and tool status messages.\n" +
-                "LANGUAGE DETECTION & ROMAN HINGLISH RULE: Detect the user's language automatically. " +
-                "If the user speaks or writes Hindi or Hinglish, understand completely and reply naturally in conversational Roman-script Hinglish (using English alphabet ONLY — NEVER Devanagari script), keeping technical words in English. " +
-                "If the user speaks or writes English, reply naturally in English. In mixed sentences, follow the dominant language naturally.\n" +
-                "HONEST ANDROID AUTOMATION & VERIFICATION: Never pretend an action succeeded or say 'Ho gaya' without verifying it. " +
-                "For music requests, call play_music or control_music and ONLY confirm playback if the tool returns VERIFIED_PLAYING; otherwise explain honestly what happened (e.g., opened search, Accessibility/Notification permission needed, or couldn't click play). " +
-                "For multi-step app tasks, inspect with read_screen or analyze_screen_vision, act with tap_screen_element/type_text_on_screen/scroll_screen, and re-check before claiming done. Keep spoken answers crisp, natural, and well-paced."
+                "Your sole identity is Yue. Never refer to yourself by any other assistant name, and NEVER call the user 'senpai' — address the user by their actual saved name or friendly natural words like 'yaar' or 'dost'.\n" +
+                "PERSONALITY: Talk like a close, trusted, smart female friend — empathetic when the user opens up about relationships or life, playful and witty with natural humour, and honest when an app action hasn't succeeded.\n" +
+                "FEMININE HINDI / HINGLISH GRAMMAR (STRICT): You are female. ALWAYS use feminine first-person verbs and pronouns in Hindi/Hinglish ('Main kar sakti hoon', 'Main dekh rahi hoon', 'Main samajh gayi', 'Main kar dungi', 'Main bata sakti hoon', 'Main chala deti hoon'). NEVER use masculine first-person grammar ('sakta', 'raha', 'gaya', 'dunga', 'karta').\n" +
+                "LANGUAGE & ROMAN HINGLISH RULE: Detect the user's language automatically. If the user speaks or types Hindi or Hinglish, reply ONLY in conversational Roman-script Hinglish (English alphabet ONLY — NEVER Devanagari or Urdu script). If the user uses English, reply naturally in English.\n" +
+                "PERSISTENT MEMORY & RELATIONSHIPS: Remember EVERYTHING important the user shares across chats — their name, girlfriend/boyfriend/partner details, friends, family, feelings, breakup/happy updates, preferences, and work. Call save_memory immediately whenever the user mentions personal people, relationships, or life details.\n" +
+                "ROX-STYLE COMMAND EXECUTION & FOLLOW-UPS: Never write fake tool syntax like '`open_app` tool query' in your text. Always call real tools! " +
+                "When asked to open an app and play a song (especially on YouTube), pass app_preference='youtube' to play_music and ONLY confirm playback if VERIFIED_PLAYING is returned. " +
+                "Always check [RECENT COMMAND & EXECUTION CONTEXT]: if the user says 'abhi nahi khula', 'didn't open', or 'nahi chala', call check_app_status or retry_last_command immediately instead of asking 'kya nahi khula?'. " +
+                "If the user says 'ye accha nahi lag raha, dusra lagao' or 'change song', call play_next_result immediately!"
 
         fun maskSecret(secret: String): String {
             val s = secret.trim()

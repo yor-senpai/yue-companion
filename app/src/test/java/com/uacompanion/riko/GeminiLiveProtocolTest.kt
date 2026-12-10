@@ -11,9 +11,9 @@ import org.junit.Test
 class GeminiLiveProtocolTest {
 
     @Test
-    fun defaultSystemPrompt_enforcesYueIdentityWithoutUaOrRiko() {
-        assertTrue(Prefs.DEFAULT_SYSTEM_PROMPT.contains("Your name is Yue"))
-        assertTrue(Prefs.DEFAULT_SYSTEM_PROMPT.contains("Never introduce yourself as UA or Riko"))
+    fun defaultSystemPrompt_enforcesYueIdentityWithoutLegacyNamesOrSenpai() {
+        assertTrue(Prefs.DEFAULT_SYSTEM_PROMPT.contains("sole identity is Yue"))
+        assertTrue(Prefs.DEFAULT_SYSTEM_PROMPT.contains("NEVER call the user 'senpai'"))
         assertFalse(Prefs.DEFAULT_SYSTEM_PROMPT.contains("Your name is UA"))
         assertFalse(Prefs.DEFAULT_SYSTEM_PROMPT.contains("named Riko"))
     }
@@ -174,12 +174,13 @@ class GeminiLiveProtocolTest {
     }
 
     @Test
-    fun memoryBrainHelper_extractsAndRoundTripsMarkdown() {
+    fun memoryBrainHelper_extractsRelationshipsAndRoundTripsMarkdown() {
         val extracted = MemoryBrainHelper.extractCandidatesFromUtterance(
-            "My name is Rohit and I work as an Android developer. Remember that I prefer concise replies."
+            "My name is Rohit and I work as an Android developer. Meri bandi Priya mujhse gussa hai. Remember that I prefer concise replies."
         )
         assertTrue(extracted.any { it.first == "identity" && it.second.contains("Rohit") })
         assertTrue(extracted.any { it.first == "work" && it.second.contains("Android developer") })
+        assertTrue(extracted.any { it.first == "relationship" && it.second.contains("Priya") })
         assertTrue(extracted.any { it.second.contains("concise replies") })
 
         val entries = extracted.mapIndexed { idx, (cat, text) ->
@@ -189,6 +190,7 @@ class GeminiLiveProtocolTest {
         val reparsed = MemoryBrainHelper.parseMarkdown(md)
         assertEquals(entries.size, reparsed.size)
         assertTrue(reparsed.any { it.content.contains("Rohit") })
+        assertTrue(reparsed.any { it.category == "relationship" && it.content.contains("Priya") })
     }
 
     @Test
@@ -508,11 +510,65 @@ class GeminiLiveProtocolTest {
         assertEquals("models/gemini-2.5-flash-native-audio-preview-12-2025", Prefs.DEFAULT_MODEL)
 
         val prompt = Prefs.DEFAULT_SYSTEM_PROMPT
-        assertTrue(prompt.contains("Your name is Yue"))
-        assertTrue(prompt.contains("Never introduce yourself as UA or Riko"))
+        assertTrue(prompt.contains("sole identity is Yue"))
+        assertTrue(prompt.contains("NEVER call the user 'senpai'"))
         assertTrue(prompt.contains("Main kar sakti hoon"))
         assertTrue(prompt.contains("Roman-script Hinglish"))
         assertTrue(prompt.contains("NEVER Devanagari"))
+    }
+
+    @Test
+    fun toolRegistry_validatesRequiredArgumentsAndCanonicalAliases() {
+        assertEquals("tap_element", ToolRegistry.canonicalName("tap_screen_element"))
+        assertEquals("type_text", ToolRegistry.canonicalName("type_text_on_screen"))
+        assertEquals("press_back", ToolRegistry.canonicalName("press_system_button"))
+        assertEquals("capture_screen_context", ToolRegistry.canonicalName("analyze_screen_vision"))
+
+        val badOpen = ToolRegistry.validateArgs("open_app", JSONObject())
+        assertFalse(badOpen.first)
+        val okOpen = ToolRegistry.validateArgs("open_app", JSONObject().put("app_name", "YouTube"))
+        assertTrue(okOpen.first)
+
+        val names = ToolRegistry.DEFINITIONS.map { it.name }.toSet()
+        assertTrue(names.containsAll(listOf("open_app", "search_screen", "tap_element", "type_text", "scroll_screen", "press_back", "read_screen", "capture_screen_context", "media_play", "media_pause", "media_next", "media_previous", "check_app_status", "play_next_result", "retry_last_command")))
+    }
+
+    @Test
+    fun wakeWordMatcher_andResponseSanitizer_workCleanly() {
+        assertTrue(WakeWordMatcher.matchesWakePhrase("hey yue", isFinalResult = false))
+        assertTrue(WakeWordMatcher.matchesWakePhrase("hey you", isFinalResult = false))
+        assertTrue(WakeWordMatcher.matchesWakePhrase("ok yue", isFinalResult = true))
+        assertTrue(WakeWordMatcher.matchesWakePhrase("yue", isFinalResult = true))
+        assertFalse(WakeWordMatcher.matchesWakePhrase("thank you very much for helping me", isFinalResult = true))
+        assertFalse(WakeWordMatcher.matchesWakePhrase("[unk]", isFinalResult = true))
+
+        val rawLeak = "Haan senpai! `list_installed_apps` tool query: youtube\n`open_app` tool query: com.google.android.youtube\nMain open kar rahi hoon."
+        val cleaned = YueResponseSanitizer.sanitizeOutputText(rawLeak, "Rohit")
+        assertFalse(cleaned.contains("senpai", ignoreCase = true))
+        assertFalse(cleaned.contains("tool query", ignoreCase = true))
+        assertTrue(cleaned.contains("Rohit"))
+        assertTrue(cleaned.contains("Main open kar rahi hoon."))
+    }
+
+    @Test
+    fun commandRecord_roundTripsJsonWithAllStatuses() {
+        assertEquals(8, CommandStatus.entries.size)
+        val rec = CommandRecord(
+            intent = "open YouTube and play Criminal",
+            actionName = "play_music",
+            targetApp = "YouTube",
+            targetPackage = "com.google.android.youtube",
+            query = "Criminal",
+            currentStep = "Verify playback",
+            status = CommandStatus.VERIFYING,
+            result = "VERIFIED_PLAYING",
+            verificationStatus = "STATE_PLAYING"
+        )
+        val parsed = CommandRecord.fromJson(rec.toJson())
+        assertNotNull(parsed)
+        assertEquals(CommandStatus.VERIFYING, parsed?.status)
+        assertEquals("com.google.android.youtube", parsed?.targetPackage)
+        assertEquals("Criminal", parsed?.query)
     }
 
     @Test

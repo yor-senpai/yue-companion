@@ -7,3 +7,6 @@ local.properties
 web-builder/node_modules/
 *.apk
 *.aab
+.ci-cache/
+.yue_python_data/
+app/src/main/assets/vosk-model-yue/

@@ -32,7 +32,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:text="About Yue 2.0"
+            android:text="About Yue 2.2"
             android:textColor="@color/text_primary"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -68,7 +68,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:text="Yue 2.0"
+                android:text="Yue 2.2"
                 android:textColor="@color/text_primary"
                 android:textSize="20sp"
                 android:textStyle="bold" />
@@ -77,7 +77,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Original Purple Identity · v5.0.0"
+                android:text="Original Purple Identity · v5.2.0"
                 android:textColor="@color/accent_lavender"
                 android:textSize="12sp" />
 
@@ -87,7 +87,7 @@
                 android:layout_marginTop="14dp"
                 android:gravity="center"
                 android:lineSpacingExtra="4dp"
-                android:text="Hands-free Gemini Live WebSocket voice companion with strict 10-state audio session management, adaptive VAD &amp; AudioFocus handling, real-time 5-viseme VRM lip sync, modular motion clips, low-end Android rendering profiles, and full phone agent integrations."
+                android:text="Hands-free Gemini Live voice companion with offline Hey Yue wake-word AI, Rox-style verified Android command execution, persistent conversation &amp; relationship memory, 5-viseme VRM lip sync, and full phone agent integrations."
                 android:textColor="@color/text_secondary"
                 android:textSize="12.5sp" />
         </LinearLayout>

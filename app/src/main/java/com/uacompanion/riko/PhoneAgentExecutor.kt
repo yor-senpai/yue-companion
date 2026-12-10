@@ -124,7 +124,8 @@ class PhoneAgentExecutor(
     private val prefs: Prefs,
     private val memoryRepository: MemoryRepository,
     private val connectedAppsRepository: ConnectedAppsRepository,
-    private val musicExecutionEngine: MusicExecutionEngine = MusicExecutionEngine(context, prefs),
+    private val commandHistoryStore: CommandHistoryStore? = null,
+    private val musicExecutionEngine: MusicExecutionEngine = MusicExecutionEngine(context, prefs, commandHistoryStore),
     private val profileDataManager: ProfileDataManager = ProfileDataManager(prefs),
     private val confirmSensitiveAction: ((summary: String) -> Boolean)? = null
 ) {
@@ -132,6 +133,9 @@ class PhoneAgentExecutor(
     fun countLauncherApps(): Int = queryInstalledLauncherApps().size
 
     fun musicStatusSummary(): String = musicExecutionEngine.lastVerificationSummary
+
+    fun playNextAlternative(newQuery: String = ""): AgentActionResult =
+        musicExecutionEngine.playNextAlternative(newQuery)
 
     fun executeTool(name: String, args: JSONObject): AgentActionResult {
         val result = when (name) {

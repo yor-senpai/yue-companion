@@ -15,8 +15,8 @@
         <!-- Top Navigation -->
         <RelativeLayout
             android:layout_width="match_parent"
-            android:layout_height="58dp"
-            android:paddingHorizontal="16dp"
+            android:layout_height="62dp"
+            android:paddingHorizontal="14dp"
             android:paddingTop="10dp">
 
             <ImageButton
@@ -33,60 +33,7 @@
                 app:tint="@color/text_primary" />
 
             <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_centerInParent="true"
-                android:gravity="center_horizontal"
-                android:orientation="vertical">
-
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <ImageView
-                        android:layout_width="16dp"
-                        android:layout_height="16dp"
-                        android:layout_marginEnd="6dp"
-                        android:src="@drawable/ic_yue_emblem" />
-
-                    <TextView
-                        android:id="@+id/tvHomeBrandTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Yue"
-                        android:textColor="@color/text_primary"
-                        android:textSize="17sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <View
-                        android:id="@+id/homeStatusDot"
-                        android:layout_width="7dp"
-                        android:layout_height="7dp"
-                        android:layout_marginEnd="6dp"
-                        android:background="@drawable/bg_yue_glass_circle"
-                        android:backgroundTint="@color/accent_electric" />
-
-                    <TextView
-                        android:id="@+id/homeStatusText"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/status_idle"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <LinearLayout
+                android:id="@+id/homeHeaderRight"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_alignParentEnd="true"
@@ -131,6 +78,67 @@
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_settings"
                     app:tint="@color/text_primary" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_centerVertical="true"
+                android:layout_marginHorizontal="8dp"
+                android:layout_toStartOf="@id/homeHeaderRight"
+                android:layout_toEndOf="@id/btnOpenDrawer"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:layout_marginEnd="6dp"
+                        android:src="@drawable/ic_yue_emblem" />
+
+                    <TextView
+                        android:id="@+id/tvHomeBrandTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Yue"
+                        android:textColor="@color/text_primary"
+                        android:textSize="17sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <View
+                        android:id="@+id/homeStatusDot"
+                        android:layout_width="7dp"
+                        android:layout_height="7dp"
+                        android:layout_marginEnd="5dp"
+                        android:background="@drawable/bg_yue_glass_circle"
+                        android:backgroundTint="@color/accent_electric" />
+
+                    <TextView
+                        android:id="@+id/homeStatusText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="@string/status_idle"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+                </LinearLayout>
             </LinearLayout>
         </RelativeLayout>
 
@@ -301,26 +309,35 @@
                     android:id="@+id/btnHomeRestartAvatar"
                     style="?android:attr/borderlessButtonStyle"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:background="@drawable/bg_yue_btn_violet"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minHeight="36dp"
                     android:paddingHorizontal="16dp"
+                    android:paddingVertical="8dp"
                     android:text="Restart Avatar"
                     android:textAllCaps="false"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
             </LinearLayout>
-
-            <TextView
-                android:id="@+id/orbTouchHint"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="bottom|center_horizontal"
-                android:layout_marginBottom="4dp"
-                android:text="Touch &amp; drag orb · reacts to voice"
-                android:textColor="@color/text_muted"
-                android:textSize="10.5sp" />
         </FrameLayout>
+
+        <!-- Dedicated non-overlapping hint row above waveform -->
+        <TextView
+            android:id="@+id/orbTouchHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="2dp"
+            android:text="Touch &amp; drag orb · reacts to voice"
+            android:textColor="@color/text_muted"
+            android:textSize="10.5sp" />
 
         <!-- Bottom Voice Waveform + Prominent Live Session Control + Controls -->
         <LinearLayout
@@ -336,15 +353,19 @@
                 android:layout_height="36dp"
                 android:layout_marginBottom="10dp" />
 
-            <!-- Prominent Hands-Free Live Session Toggle (Part 1 & Part 8) -->
+            <!-- Prominent Hands-Free Live Session Toggle -->
             <Button
                 android:id="@+id/btnLiveSessionToggle"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="wrap_content"
                 android:layout_marginHorizontal="24dp"
                 android:layout_marginBottom="12dp"
                 android:background="@drawable/bg_yue_btn_violet"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="44dp"
+                android:paddingVertical="10dp"
                 android:text="@string/btn_start_live_session"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
@@ -512,19 +533,21 @@
                     android:textSize="11sp" />
             </LinearLayout>
 
-            <Button
+            <TextView
                 android:id="@+id/btnSheetOpenFullChat"
-                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
-                android:layout_height="30dp"
+                android:layout_height="wrap_content"
                 android:background="@drawable/bg_yue_glass_pill"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingHorizontal="12dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="32dp"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="6dp"
                 android:text="Open Chat"
-                android:textAllCaps="false"
                 android:textColor="@color/accent_lavender"
-                android:textSize="11.5sp" />
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <ImageButton
                 android:id="@+id/btnCloseHomeSheet"

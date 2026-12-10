@@ -305,6 +305,7 @@ class VoiceSessionManager(
             userCancelled = false
             liveSessionActive = true
             reconnectAttempts = 0
+            modelFallbackAttempted = false
             audioEngine.setMicMuted(false)
             audioEngine.requestAudioFocus()
             connectLocked(useTools = !prefs.v1MinimalVoiceMode)
@@ -385,6 +386,9 @@ class VoiceSessionManager(
     fun setSpeakerMuted(muted: Boolean) {
         audioEngine.setSpeakerMuted(muted)
     }
+
+    @Volatile
+    private var modelFallbackAttempted = false
 
     fun sendTextTurn(text: String): Boolean {
         val clean = text.trim()
@@ -635,6 +639,25 @@ class VoiceSessionManager(
     }
 
     override fun onError(message: String, closeCode: Int) {
+        val isContentAudioOrModelMismatch = closeCode == 1007 &&
+            (message.contains("CONTENT_TYPE_AUDIO", ignoreCase = true) ||
+                message.contains("not supported for this model", ignoreCase = true) ||
+                message.contains("not found", ignoreCase = true))
+
+        if (!userCancelled && isContentAudioOrModelMismatch && !modelFallbackAttempted &&
+            prefs.model != Prefs.DEFAULT_MODEL
+        ) {
+            modelFallbackAttempted = true
+            prefs.model = Prefs.DEFAULT_MODEL
+            synchronized(stateLock) {
+                cancelPendingReconnectLocked()
+                audioEngine.stopRecording()
+                transitionLocked(VoiceSessionState.RECONNECTING, "Switching to ${Prefs.DEFAULT_MODEL.removePrefix("models/")}…")
+                connectLocked(useTools = !prefs.v1MinimalVoiceMode)
+            }
+            return
+        }
+
         val transientDisconnect = !userCancelled &&
             (closeCode == 0 || closeCode == 1006 || closeCode == 1011 ||
                 message.contains("GoAway", ignoreCase = true) ||
