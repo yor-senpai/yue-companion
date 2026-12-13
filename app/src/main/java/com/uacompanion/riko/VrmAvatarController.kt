@@ -49,6 +49,9 @@ object VrmValidator {
 data class VrmTelemetrySnapshot(
     val activeProfile: String = "BALANCED",
     val liveFps: Int = 0,
+    val avgFps: Int = 0,
+    val onePercentLowFps: Int = 0,
+    val frameDrops: Int = 0,
     val drawCalls: Int = 0,
     val triangles: Int = 0,
     val activeClip: String = "idle_breathing",
@@ -508,6 +511,10 @@ class VrmAvatarController(
             try {
                 val obj = JSONObject(json)
                 val fps = obj.optInt("liveFps", obj.optInt("fps", 0))
+                val avgFps = obj.optInt("avgFps", fps)
+                val low1Pct = obj.optInt("onePercentLowFps", fps)
+                val prevDrops = latestTelemetry.frameDrops
+                val drops = prevDrops + if (fps in 1..23) 1 else 0
                 val tier = obj.optString("activeProfileLabel", obj.optString("activeTier", prefs.vrmQuality.displayLabel))
                 val draws = obj.optInt("drawCalls", 0)
                 val tris = obj.optInt("triangles", 0)
@@ -517,6 +524,9 @@ class VrmAvatarController(
                 latestTelemetry = VrmTelemetrySnapshot(
                     activeProfile = tier,
                     liveFps = fps,
+                    avgFps = avgFps,
+                    onePercentLowFps = low1Pct,
+                    frameDrops = drops,
                     drawCalls = draws,
                     triangles = tris,
                     activeClip = clip,

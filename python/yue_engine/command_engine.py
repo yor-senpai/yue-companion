@@ -111,6 +111,11 @@ class ToolRegistry:
         "play_music": ["query"],
         "play_next_result": [],
         "retry_last_command": [],
+        "search_files": ["query"],
+        "list_files": [],
+        "rename_file": ["target_name", "new_name"],
+        "move_file": ["target_name", "destination_folder"],
+        "delete_file": ["target_name"],
         "save_memory": ["fact"],
         "forget_memory": ["query"],
     }
@@ -143,7 +148,7 @@ class ToolRegistry:
     @classmethod
     def requires_confirmation(cls, name: str, args: dict[str, Any]) -> bool:
         canon = cls.canonical(name)
-        if canon == "send_email":
+        if canon in {"send_email", "delete_file"}:
             return True
         if canon == "tap_element":
             target = str(args.get("target", "")).lower()

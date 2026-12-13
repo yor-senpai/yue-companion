@@ -53,6 +53,11 @@ object ToolRegistry {
         ToolDefinition("run_routine", "Run a saved Yue routine.", listOf("routine_name")),
         ToolDefinition("write_note_to_folder", "Save or append a Markdown note to the selected folder.", listOf("content")),
         ToolDefinition("read_notes_from_folder", "List or read Markdown notes from the selected folder.", emptyList()),
+        ToolDefinition("search_files", "Search accessible files across SAF folder, Downloads, Documents, and Yue notes.", listOf("query")),
+        ToolDefinition("list_files", "List accessible files in a folder or Downloads/Yue workspace.", emptyList()),
+        ToolDefinition("rename_file", "Rename a writable file and verify the result.", listOf("target_name", "new_name")),
+        ToolDefinition("move_file", "Move a writable file to a subfolder inside SAF or Yue workspace.", listOf("target_name", "destination_folder")),
+        ToolDefinition("delete_file", "Delete a selected file ONLY after explicit user confirmation showing filename.", listOf("target_name"), sensitive = true),
         ToolDefinition("get_device_status", "Check battery, connectivity, time, and permissions status.", emptyList()),
         ToolDefinition("copy_to_clipboard", "Copy text to Android clipboard.", listOf("text"))
     )
@@ -408,6 +413,52 @@ object ToolRegistry {
                     "List files or read a Markdown note inside the user's selected Yue folder.",
                     JSONObject().put("filename", prop("STRING", "Optional filename to read")),
                     emptyList()
+                )
+            )
+            .put(
+                fnDecl(
+                    "search_files",
+                    "Search user-accessible files in linked SAF folder, Yue workspace, and MediaStore Downloads/Documents.",
+                    JSONObject()
+                        .put("query", prop("STRING", "Filename keyword to search for"))
+                        .put("directory_hint", prop("STRING", "Optional folder filter like Downloads or Notes")),
+                    listOf("query")
+                )
+            )
+            .put(
+                fnDecl(
+                    "list_files",
+                    "List user-accessible files in the linked SAF folder, Downloads, or Yue workspace.",
+                    JSONObject().put("directory_hint", prop("STRING", "Optional folder filter")),
+                    emptyList()
+                )
+            )
+            .put(
+                fnDecl(
+                    "rename_file",
+                    "Rename a writable file in the linked SAF folder or Yue workspace and verify.",
+                    JSONObject()
+                        .put("target_name", prop("STRING", "Current filename"))
+                        .put("new_name", prop("STRING", "New filename")),
+                    listOf("target_name", "new_name")
+                )
+            )
+            .put(
+                fnDecl(
+                    "move_file",
+                    "Move a writable file into a subfolder in the linked SAF folder or Yue workspace.",
+                    JSONObject()
+                        .put("target_name", prop("STRING", "Filename to move"))
+                        .put("destination_folder", prop("STRING", "Destination subfolder name")),
+                    listOf("target_name", "destination_folder")
+                )
+            )
+            .put(
+                fnDecl(
+                    "delete_file",
+                    "Delete a specific file ONLY after showing its exact name and getting explicit user confirmation.",
+                    JSONObject().put("target_name", prop("STRING", "Exact filename to delete")),
+                    listOf("target_name")
                 )
             )
             .put(

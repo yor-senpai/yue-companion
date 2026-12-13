@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -15,6 +16,10 @@ import android.os.Looper
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -22,9 +27,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 enum class ScreenReadingSessionState {
     OFF,
@@ -334,6 +337,7 @@ object ScreenCaptureManager {
             )
         }
 
+        val startMs = System.currentTimeMillis()
         val jpegBytes = captureSingleScreenJpeg(context)
         if (jpegBytes == null) {
             if (!accTree.isNullOrBlank()) {
@@ -352,14 +356,39 @@ object ScreenCaptureManager {
             )
         }
 
-        val visionResult = analyzeWithGeminiVision(prefs.apiKey, jpegBytes, question, accTree)
-        prefs.appendActionLog("Screen Vision", "Analyzed ${jpegBytes.size / 1024}KB frame")
+        val onDeviceOcr = runOnDeviceOcr(jpegBytes)
+        val combinedContext = analyzeWithGeminiVision(prefs.apiKey, prefs.textModel, jpegBytes, question, accTree, onDeviceOcr)
+        PipelineMetricsTracker.recordStageLatency("screen_ocr", System.currentTimeMillis() - startMs)
+        prefs.appendActionLog("Screen Vision", "Analyzed ${jpegBytes.size / 1024}KB frame + OCR")
         return AgentActionResult(
             success = true,
             orbNodeKey = "WEB",
             badgeText = "Screen OCR Ready",
-            toolResponse = visionResult
+            toolResponse = combinedContext
         )
+    }
+
+    private fun runOnDeviceOcr(jpegBytes: ByteArray): String {
+        val bmp = try {
+            BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
+        } catch (_: Exception) {
+            null
+        } ?: return ""
+
+        return try {
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            val input = InputImage.fromBitmap(bmp, 0)
+            val visionText = Tasks.await(recognizer.process(input), 2200L, TimeUnit.MILLISECONDS)
+            recognizer.close()
+            visionText?.text?.trim()?.take(1800).orEmpty()
+        } catch (_: Exception) {
+            ""
+        } finally {
+            try {
+                bmp.recycle()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun captureSingleScreenJpeg(context: Context): ByteArray? {
@@ -383,23 +412,39 @@ object ScreenCaptureManager {
 
     private fun analyzeWithGeminiVision(
         apiKey: String,
+        preferredModel: String,
         jpegBytes: ByteArray,
         question: String,
-        accTree: String?
+        accTree: String?,
+        onDeviceOcr: String
     ): String {
+        val localSummary = buildString {
+            if (onDeviceOcr.isNotBlank()) {
+                appendLine("On-Device OCR Text:")
+                appendLine(onDeviceOcr)
+            }
+            if (!accTree.isNullOrBlank()) {
+                appendLine("Accessibility UI Elements:")
+                appendLine(accTree.take(1200))
+            }
+        }.trim()
+
         if (apiKey.isBlank()) {
-            return accTree ?: "Screenshot captured (${jpegBytes.size} bytes), but Gemini API key is missing for OCR."
+            return localSummary.ifBlank { "Screenshot captured (${jpegBytes.size} bytes), but Gemini API key is missing." }
         }
         return try {
             val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
             val prompt = buildString {
                 appendLine("Analyze this Android phone screenshot accurately.")
-                appendLine("1. Extract key visible text (OCR), identify the current open app, and list clickable buttons/results.")
+                appendLine("1. Identify the current open app, extract important visible text, and list clickable controls.")
                 if (question.isNotBlank()) {
                     appendLine("2. Directly answer the user's question: $question")
                 }
+                if (onDeviceOcr.isNotBlank()) {
+                    appendLine("\nOn-device OCR extract:\n${onDeviceOcr.take(1000)}")
+                }
                 if (!accTree.isNullOrBlank()) {
-                    appendLine("\nAccessibility context:\n${accTree.take(1200)}")
+                    appendLine("\nAccessibility context:\n${accTree.take(1000)}")
                 }
             }
 
@@ -418,28 +463,49 @@ object ScreenCaptureManager {
                 JSONArray().put(JSONObject().put("parts", parts))
             )
 
-            val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
-                .post(body.toString().toRequestBody("application/json".toMediaType()))
-                .build()
+            val candidates = GeminiModelCatalog.resolveTextModelCandidates(apiKey, preferredModel)
+            var lastHttp = 0
+            for (modelName in candidates) {
+                val cleanModel = modelName.removePrefix("models/")
+                val req = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=$apiKey")
+                    .post(body.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
 
-            http.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return "Screenshot captured, Gemini Vision HTTP ${resp.code}. Accessibility fallback:\n${accTree.orEmpty()}"
+                val parsedText = http.newCall(req).execute().use { resp ->
+                    lastHttp = resp.code
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        if (resp.code == 404) return@use null
+                        return@use ""
+                    }
+                    JSONObject(raw)
+                        .optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text", "")
+                        .orEmpty()
                 }
-                val text = JSONObject(raw)
-                    .optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                    ?.optJSONObject(0)
-                    ?.optString("text", "")
-                    .orEmpty()
-                text.ifBlank { accTree ?: "No readable screen content detected." }
+                if (parsedText == null) continue
+                if (parsedText.isNotBlank()) {
+                    return if (onDeviceOcr.isNotBlank()) {
+                        "$parsedText\n\n[On-Device OCR]\n${onDeviceOcr.take(800)}"
+                    } else {
+                        parsedText
+                    }
+                }
+                break
+            }
+            if (localSummary.isNotBlank()) {
+                "Screen Reading (Gemini Vision HTTP $lastHttp fallback):\n$localSummary"
+            } else {
+                "Screenshot captured (${jpegBytes.size} bytes), but Gemini Vision returned HTTP $lastHttp."
             }
         } catch (e: Exception) {
-            "Vision error (${e.message}). Accessibility fallback:\n${accTree.orEmpty()}"
+            if (localSummary.isNotBlank()) "Vision error (${e.message}). Local OCR/UI fallback:\n$localSummary"
+            else "Vision error (${e.message}). No readable screen text detected."
         }
     }
 }

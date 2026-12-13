@@ -268,10 +268,15 @@ class YueAgentForegroundService : Service() {
             isProjectionForegroundActive = false
             if (!isRunning) return
             try {
+                if (!isAssistantForegroundActive) {
+                    isRunning = false
+                    context.stopService(Intent(context, YueAgentForegroundService::class.java))
+                    return
+                }
                 val intent = Intent(context, YueAgentForegroundService::class.java).apply {
                     action = ACTION_STOP_PROJECTION
                 }
-                context.startService(intent)
+                ContextCompat.startForegroundService(context, intent)
             } catch (_: Exception) {
             }
         }
@@ -284,19 +289,12 @@ class YueAgentForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            if (!isRunning) return
             isProjectionForegroundActive = false
             isAssistantForegroundActive = false
+            isRunning = false
             try {
-                val intent = Intent(context, YueAgentForegroundService::class.java).apply {
-                    action = ACTION_STOP
-                }
-                context.startService(intent)
+                context.stopService(Intent(context, YueAgentForegroundService::class.java))
             } catch (_: Exception) {
-                try {
-                    context.stopService(Intent(context, YueAgentForegroundService::class.java))
-                } catch (_: Exception) {
-                }
             }
         }
     }

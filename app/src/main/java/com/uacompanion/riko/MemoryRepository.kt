@@ -20,10 +20,18 @@ data class MemoryEntry(
     val content: String,
     val source: String,
     val createdAtMs: Long = System.currentTimeMillis(),
-    val updatedAtMs: Long = createdAtMs
+    val updatedAtMs: Long = createdAtMs,
+    val sessionId: String = "",
+    val expiresAtMs: Long = 0L
 )
 
 object MemoryBrainHelper {
+
+    private val STOP_WORDS = setOf(
+        "the", "and", "for", "with", "that", "this", "what", "when", "where", "how",
+        "are", "you", "kya", "hai", "hain", "karo", "kholo", "batao", "mujhe", "main",
+        "mera", "meri", "mere", "yue", "please", "aur", "ek", "nahi", "haan", "abhi"
+    )
 
     private val NAME_EN_REGEX = Regex(
         """\b(?:my name is|call me|i am called|i'm)\s+([A-Za-z][A-Za-z0-9 _-]{1,28})""",
@@ -97,6 +105,36 @@ object MemoryBrainHelper {
         }
 
         return found.distinctBy { it.second.lowercase(Locale.US) }
+    }
+
+    fun tokenizeForRelevance(text: String): Set<String> {
+        return text.lowercase(Locale.US)
+            .split(Regex("""[^a-z0-9]+"""))
+            .filter { it.length >= 3 && it !in STOP_WORDS }
+            .toSet()
+    }
+
+    fun scoreRelevance(entry: MemoryEntry, queryTokens: Set<String>, nowMs: Long): Int {
+        if (entry.expiresAtMs in 1..nowMs) return -1
+        if (queryTokens.isEmpty()) {
+            return if (entry.category == "identity" || entry.category == "relationship") 50 else 5
+        }
+        val memTokens = tokenizeForRelevance(entry.content)
+        val overlap = queryTokens.count { qt ->
+            memTokens.any { mt -> mt == qt || mt.contains(qt) || qt.contains(mt) }
+        }
+        var score = overlap * 35
+        if (entry.category == "preference" && (queryTokens.contains("like") || queryTokens.contains("prefer") || queryTokens.contains("pasand"))) {
+            score += 20
+        }
+        if (entry.category == "work" && (queryTokens.contains("work") || queryTokens.contains("project") || queryTokens.contains("kaam"))) {
+            score += 20
+        }
+        val ageHours = ((nowMs - entry.updatedAtMs).coerceAtLeast(0L) / 3_600_000L)
+        if (overlap > 0 && ageHours < 24L) {
+            score += 10
+        }
+        return score
     }
 
     fun toMarkdown(entries: List<MemoryEntry>, accountLabel: String = ""): String {
@@ -176,9 +214,19 @@ class MemoryRepository(
     private val lock = Any()
     private val entries = mutableListOf<MemoryEntry>()
 
+    @Volatile
+    var currentSessionId: String = "sess-${System.currentTimeMillis()}"
+        private set
+
     init {
         loadFromPrefsCache()
         loadFromLocalFolderIfConfigured()
+    }
+
+    fun startNewSession(): String {
+        val next = "sess-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(4)}"
+        currentSessionId = next
+        return next
     }
 
     fun isLocalFolderConfigured(): Boolean {
@@ -204,12 +252,20 @@ class MemoryRepository(
 
     fun count(): Int = synchronized(lock) { entries.size }
 
-    fun addOrUpdate(category: String, content: String, source: String): MemoryEntry {
+    fun addOrUpdate(
+        category: String,
+        content: String,
+        source: String,
+        ttlMs: Long = 0L
+    ): MemoryEntry {
         val cleanContent = content.trim().take(500)
         val normCat = MemoryBrainHelper.normalizeCategory(category)
+        val now = System.currentTimeMillis()
+        val expiresAt = if (ttlMs > 0L && normCat !in setOf("identity", "relationship")) now + ttlMs else 0L
         val entry: MemoryEntry
 
         synchronized(lock) {
+            entries.removeAll { it.expiresAtMs in 1..now }
             val existing = entries.firstOrNull {
                 it.content.equals(cleanContent, ignoreCase = true) ||
                     (normCat == "identity" &&
@@ -221,20 +277,23 @@ class MemoryRepository(
                     category = normCat,
                     content = cleanContent,
                     source = source,
-                    updatedAtMs = System.currentTimeMillis()
+                    updatedAtMs = now,
+                    sessionId = currentSessionId,
+                    expiresAtMs = if (expiresAt > 0L) expiresAt else existing.expiresAtMs
                 )
                 entries.remove(existing)
                 entries.add(0, updated)
                 updated
             } else {
-                val now = System.currentTimeMillis()
                 val created = MemoryEntry(
                     id = UUID.randomUUID().toString(),
                     category = normCat,
                     content = cleanContent,
                     source = source,
                     createdAtMs = now,
-                    updatedAtMs = now
+                    updatedAtMs = now,
+                    sessionId = currentSessionId,
+                    expiresAtMs = expiresAt
                 )
                 entries.add(0, created)
                 created
@@ -312,6 +371,7 @@ class MemoryRepository(
                         .put("u", cleanU.take(320))
                         .put("y", cleanY.take(360))
                         .put("ts", System.currentTimeMillis())
+                        .put("sid", currentSessionId)
                 )
                 val kept = existing.takeLast(36)
                 val outArr = JSONArray()
@@ -327,19 +387,26 @@ class MemoryRepository(
         }
     }
 
-    fun getRecentConversationPairs(limit: Int = 10): List<Pair<String, String>> {
+    fun getRecentConversationPairs(limit: Int = 10, activeSessionOnly: Boolean = false): List<Pair<String, String>> {
+        val now = System.currentTimeMillis()
         synchronized(lock) {
             return try {
                 val arr = JSONArray(prefs.recentConversationJson)
                 val list = mutableListOf<Pair<String, String>>()
-                val start = (arr.length() - limit).coerceAtLeast(0)
-                for (i in start until arr.length()) {
+                for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
+                    if (activeSessionOnly) {
+                        val sid = o.optString("sid", "")
+                        val ts = o.optLong("ts", 0L)
+                        val isSameSession = sid.isNotBlank() && sid == currentSessionId
+                        val isFresh = ts > 0L && (now - ts) <= 20 * 60 * 1000L
+                        if (!isSameSession || !isFresh) continue
+                    }
                     val u = o.optString("u", "").trim()
                     val y = o.optString("y", "").trim()
                     if (u.isNotBlank() || y.isNotBlank()) list.add(u to y)
                 }
-                list
+                list.takeLast(limit)
             } catch (_: Exception) {
                 emptyList()
             }
@@ -350,6 +417,7 @@ class MemoryRepository(
         synchronized(lock) {
             prefs.recentConversationJson = "[]"
         }
+        startNewSession()
     }
 
     fun syncWithCloudAndFolder(onComplete: ((String) -> Unit)? = null) {
@@ -391,12 +459,33 @@ class MemoryRepository(
 
     fun listMemories(): List<MemoryEntry> = getAll()
 
+    fun getRelevantMemories(currentQuery: String, maxTopicItems: Int = 8): Pair<List<MemoryEntry>, List<MemoryEntry>> {
+        val now = System.currentTimeMillis()
+        val allActive = getAll().filter { it.expiresAtMs == 0L || it.expiresAtMs > now }
+        val core = allActive.filter { it.category == "identity" || it.category == "relationship" }.take(10)
+        val qTokens = MemoryBrainHelper.tokenizeForRelevance(currentQuery)
+        val topicPool = allActive.filter { it.category != "identity" && it.category != "relationship" }
+
+        val relevant = if (qTokens.isEmpty()) {
+            topicPool.filter { it.category == "preference" }.take(3)
+        } else {
+            topicPool
+                .map { it to MemoryBrainHelper.scoreRelevance(it, qTokens, now) }
+                .filter { (_, score) -> score >= 20 }
+                .sortedByDescending { (_, score) -> score }
+                .take(maxTopicItems)
+                .map { (entry, _) -> entry }
+        }
+        return core to relevant
+    }
+
     fun buildEnrichedSystemPrompt(
         basePrompt: String,
-        commandHistoryStore: CommandHistoryStore? = null
+        commandHistoryStore: CommandHistoryStore? = null,
+        currentUserQuery: String = ""
     ): String {
         val user = FirebaseBackend.currentUser(context, prefs)
-        val snapshot = getAll().take(45)
+        val (coreMemories, relevantMemories) = getRelevantMemories(currentUserQuery)
         val activeMode = prefs.agentMode
         val folderLabel = prefs.localMemoryFolderLabel.ifBlank { "Internal notes fallback" }
         val accState = if (YueAccessibilityService.instance != null) "Connected"
@@ -408,9 +497,9 @@ class MemoryRepository(
         val connectorCount = ConnectedAppsHelper.parseConnectors(prefs.connectedAppsJson).size
         val fullName = listOf(prefs.firstName, prefs.lastName).filter { it.isNotBlank() }.joinToString(" ")
         val alwaysMem = prefs.alwaysRememberedMemory
-        val reminders = ProfileDataHelper.parseReminders(prefs.remindersJson).filter { !it.completed }.take(8)
-        val routines = ProfileDataHelper.parseRoutines(prefs.routinesJson).take(6)
-        val recentTurns = getRecentConversationPairs(10)
+        val reminders = ProfileDataHelper.parseReminders(prefs.remindersJson).filter { !it.completed }.take(6)
+        val routines = ProfileDataHelper.parseRoutines(prefs.routinesJson).take(5)
+        val recentTurns = getRecentConversationPairs(limit = 6, activeSessionOnly = true)
         val cmdContext = commandHistoryStore?.buildLiveContextBlock().orEmpty()
 
         return buildString {
@@ -419,7 +508,9 @@ class MemoryRepository(
             append("\n${activeMode.promptDirective}")
             append("\nNotes & Memory Folder: $folderLabel")
             append("\nPhone Agent Links: ScreenRead=$screenReadState | Accessibility=$accState | Notifications=$notifState | Gmail=$gmailState | Connectors=$connectorCount")
-            append("\n\n[USER PROFILE & MEMORY]")
+            append("\n\n[CURRENT TURN PRIORITY RULE]")
+            append("\nAlways prioritize and answer the user's CURRENT message directly and independently. Never force unrelated past topics into a new question.")
+            append("\n\n[CORE PROFILE & RELATIONSHIPS]")
             if (fullName.isNotBlank()) {
                 append("\nUser profile name: $fullName")
             }
@@ -441,16 +532,22 @@ class MemoryRepository(
                 append("\nSaved Routines:")
                 routines.forEach { rt -> append("\n- ${rt.title}: ${rt.steps}") }
             }
-            if (snapshot.isNotEmpty()) {
-                append("\nRemembered user facts, relationships & workflow:")
-                for (item in snapshot) {
+            if (coreMemories.isNotEmpty()) {
+                append("\nCore identity & relationship memories:")
+                for (item in coreMemories) {
                     append("\n- [${item.category}] ${item.content}")
                 }
             } else if (alwaysMem.isBlank()) {
-                append("\nNo personal facts saved yet. Whenever the user mentions their name, girlfriend/partner, friends, family, preferences, or feelings, call save_memory immediately.")
+                append("\nNo personal facts saved yet. Whenever the user mentions their name, girlfriend/partner, friends, family, or preferences, call save_memory immediately.")
+            }
+            if (relevantMemories.isNotEmpty()) {
+                append("\n\n[RELEVANT MEMORIES FOR CURRENT TOPIC]")
+                for (item in relevantMemories) {
+                    append("\n- [${item.category}] ${item.content}")
+                }
             }
             if (recentTurns.isNotEmpty()) {
-                append("\n\n[RECENT CONVERSATION MEMORY]")
+                append("\n\n[ACTIVE SESSION RECENT TURNS ($currentSessionId)]")
                 for ((u, y) in recentTurns) {
                     if (u.isNotBlank()) append("\nUser: $u")
                     if (y.isNotBlank()) append("\nYue: $y")
@@ -581,7 +678,9 @@ class MemoryRepository(
                                 content = content,
                                 source = obj.optString("source", "local"),
                                 createdAtMs = createdMs,
-                                updatedAtMs = obj.optLong("updatedAtMs", createdMs)
+                                updatedAtMs = obj.optLong("updatedAtMs", createdMs),
+                                sessionId = obj.optString("sessionId", ""),
+                                expiresAtMs = obj.optLong("expiresAtMs", 0L)
                             )
                         )
                     }
@@ -602,6 +701,8 @@ class MemoryRepository(
                     .put("source", e.source)
                     .put("createdAtMs", e.createdAtMs)
                     .put("updatedAtMs", e.updatedAtMs)
+                    .put("sessionId", e.sessionId)
+                    .put("expiresAtMs", e.expiresAtMs)
             )
         }
         prefs.memoryJsonCache = arr.toString()

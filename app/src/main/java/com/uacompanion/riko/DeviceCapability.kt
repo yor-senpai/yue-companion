@@ -18,6 +18,9 @@ data class ThermalInfo(
 )
 
 data class DeviceCapabilityInfo(
+    val deviceModel: String,
+    val androidVersion: String,
+    val cpuSummary: String,
     val totalRamMb: Long,
     val availableRamMb: Long,
     val appRamMb: Long,
@@ -88,7 +91,16 @@ object DeviceCapability {
             maxTextureSize = maxWebGlTextureSize
         )
 
+        val mfg = Build.MANUFACTURER?.trim().orEmpty()
+        val mdl = Build.MODEL?.trim().orEmpty()
+        val deviceModel = if (mdl.startsWith(mfg, ignoreCase = true)) mdl else "$mfg $mdl".trim()
+        val androidVer = "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
+        val cpuSummary = PipelineMetricsTracker.readCpuHardwareSummary()
+
         return DeviceCapabilityInfo(
+            deviceModel = deviceModel.ifBlank { "Android Device" },
+            androidVersion = androidVer,
+            cpuSummary = cpuSummary,
             totalRamMb = totalMb,
             availableRamMb = availMb,
             appRamMb = appMb,

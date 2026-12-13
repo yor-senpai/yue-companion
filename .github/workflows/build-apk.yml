@@ -88,24 +88,12 @@ jobs:
             echo "Loaded app/google-services.json from CI secret."
           fi
 
-      - name: Run unit tests
-        run: gradle testReleaseUnitTest
-
-      - name: Build release APK
+      - name: Verify, test, build & stage APK via Python CI orchestrator
         env:
           YUE_KEYSTORE_PASS: ${{ secrets.YUE_KEYSTORE_PASS }}
           YUE_KEY_ALIAS: ${{ secrets.YUE_KEY_ALIAS }}
           YUE_KEY_PASS: ${{ secrets.YUE_KEY_PASS }}
-        run: gradle assembleRelease
-
-      - name: Prepare versioned APK asset
-        run: |
-          VER=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | cut -d'"' -f2)
-          APK_NAME="yue-${VER}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
-          echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=v${VER}" >> "$GITHUB_ENV"
-          ls -lh "$APK_NAME"
+        run: python3 python/ci_build_release.py --build-and-stage
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -117,23 +105,26 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Yue 2.2 (${{ env.RELEASE_TAG }}) — Offline Hey Yue Wake AI, Rox Command Engine & UI Polish
+          name: Yue 2.2 (${{ env.RELEASE_TAG }}) — Gemini 3.5 Flash-Lite Discovery, Consistent Voice, File Engine & Memory Isolation
           body: |
-            **Yue 2.2 (${{ env.RELEASE_TAG }})** — Major companion upgrade featuring always-ready offline wake-word detection, verified Rox-style multi-turn Android control, persistent relationship & conversation memory, and a crisp non-overlapping purple UI.
+            **Yue 2.2 (${{ env.RELEASE_TAG }})** — Comprehensive engineering repair and reliability upgrade compiled and verified via Python CI (`python/ci_build_release.py`).
+
+            - **APK SHA-256**: `${{ env.APK_SHA256 }}`
 
             ### Highlights in ${{ env.RELEASE_TAG }}
-            - **Offline ~37MB "Hey Yue" Wake-Word AI (`WakeWordEngine` + Vosk)**:
-              - Bundled offline speech AI listens in a background foreground-mic service even when Yue is minimized/closed
-              - Responds immediately with `"Ji, kya hua <Your Name>?"` and launches hands-free Gemini Live listening with zero mic contention
-            - **Rox-Style Verified Android Command Engine (`CommandEngine` + `CommandHistoryStore` + `ExecutionVerifier`)**:
-              - Multi-turn context retention: handles follow-ups like `"abhi nahi khula"` (`check_app_status` / `retry_last_command`) and `"ye accha nahi lag raha, dusra lagao"` (`play_next_result` on YouTube/music apps)
-              - Explicit YouTube search + Accessibility result selection + real foreground & `MediaSession` verification
-            - **Persistent Conversation & Relationship Memory (`MemoryRepository` + `YueRuntime`)**:
-              - Automatically extracts and persists personal life & relationship details across restarts, Voice Live, and Text Chat
-              - Gemini 2.5 Flash REST tool-calling pipeline for Text Chat eliminates `1007 CONTENT_TYPE_AUDIO` errors and raw tool-syntax leaks
-            - **Android 14+ Continuous Screen Sharing & Reconciled Accessibility Persistence**:
-              - Persistent single `VirtualDisplay` session with `onStop()` cleanup and explicit `Stop Share` controls
-              - Real Accessibility OS state vs live binding reconciliation
-            - **Crisp 3D VRM & Zero-Overlap Purple UI + Python Companion (`python/yue_companion.py`)**:
-              - Higher-DPR anti-aliased Three.js VRM rendering, fixed header/toast spacing, and zero Material button text clipping
+            - **Centralized Gemini Model Catalog (`GeminiModelCatalog`)**:
+              - Dynamic `/v1beta/models` discovery separating `generateContent` text models (default **`gemini-3.5-flash-lite`** with 404 failover chain) from `bidiGenerateContent` Live Native-Audio models
+              - Blocks `CONTENT_TYPE_AUDIO` mismatch on text-only models, classifies `404/400/429/500/503` distinctly, adds exponential backoff retries, and suppresses duplicate error spam
+            - **Consistent Gemini Female Voice & Fixed Wake Word (`WakeWordEngine` + `YueRuntime` + `VoiceSessionManager`)**:
+              - Removes robotic Android system `TextToSpeech` from the `"Hey Yue"` path and responds using Yue's configured Gemini Live voice (`Aoede`) + subtle earcon
+              - Fixes toggle-OFF race condition and background `stopService()` handling so disabling Wake Word never throws errors
+            - **Safe File Management & Verified Android Control (`SafeFileManager` + `CommandEngine`)**:
+              - Adds `search_files`, `list_files`, `rename_file`, `move_file`, and strictly user-confirmed `delete_file` across SAF trees, Yue workspace, and `MediaStore`
+              - Caches launcher app metadata (`60s` TTL) and verifies Accessibility UI / MediaSession execution
+            - **On-Device Screen OCR + Continuous MediaProjection (`ScreenCaptureManager`)**:
+              - Adds Play Services ML Kit on-device Text Recognition OCR paired with dynamically discovered Gemini Vision and live Accessibility UI tree
+            - **Session-Isolated, Relevance-Scored Memory (`MemoryRepository`)**:
+              - Eliminates stale cross-session topic leakage (e.g. old device questions creeping into unrelated prompts) using session IDs, expiration TTLs, and relevance scoring
+            - **Device Intelligence & Latency Telemetry (`PipelineMetricsTracker` + `DeviceCapability`)**:
+              - Real Device Model, Android SDK, CPU, GPU, App/Device RAM, Orb & VRM FPS/AvgFPS/FrameDrops, Gemini RTT, and per-stage pipeline latencies
           files: ${{ env.APK_NAME }}

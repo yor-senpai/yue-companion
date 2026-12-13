@@ -4,12 +4,15 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
 enum class VoiceSessionState {
     IDLE,
+    WAKE_WORD_DETECTED,
     CONNECTING,
     CONNECTED,
     LISTENING,
@@ -39,8 +42,17 @@ enum class YueEmotion(val wireName: String, val label: String) {
 object VoiceStateMachine {
     private val VALID_TRANSITIONS: Map<VoiceSessionState, Set<VoiceSessionState>> = mapOf(
         VoiceSessionState.IDLE to setOf(
+            VoiceSessionState.WAKE_WORD_DETECTED,
             VoiceSessionState.CONNECTING,
             VoiceSessionState.ERROR
+        ),
+        VoiceSessionState.WAKE_WORD_DETECTED to setOf(
+            VoiceSessionState.CONNECTING,
+            VoiceSessionState.CONNECTED,
+            VoiceSessionState.LISTENING,
+            VoiceSessionState.YUE_SPEAKING,
+            VoiceSessionState.ERROR,
+            VoiceSessionState.STOPPING
         ),
         VoiceSessionState.CONNECTING to setOf(
             VoiceSessionState.CONNECTED,
@@ -101,6 +113,7 @@ object VoiceStateMachine {
             VoiceSessionState.STOPPING
         ),
         VoiceSessionState.ERROR to setOf(
+            VoiceSessionState.WAKE_WORD_DETECTED,
             VoiceSessionState.CONNECTING,
             VoiceSessionState.STOPPING,
             VoiceSessionState.IDLE
@@ -160,7 +173,7 @@ object EmotionContextAnalyzer {
     fun defaultForState(state: VoiceSessionState): YueEmotion {
         return when (state) {
             VoiceSessionState.IDLE, VoiceSessionState.CONNECTED, VoiceSessionState.STOPPING -> YueEmotion.CALM
-            VoiceSessionState.LISTENING, VoiceSessionState.USER_SPEAKING -> YueEmotion.CURIOUS
+            VoiceSessionState.WAKE_WORD_DETECTED, VoiceSessionState.LISTENING, VoiceSessionState.USER_SPEAKING -> YueEmotion.CURIOUS
             VoiceSessionState.PROCESSING, VoiceSessionState.CONNECTING, VoiceSessionState.RECONNECTING -> YueEmotion.THINKING
             VoiceSessionState.YUE_SPEAKING -> YueEmotion.HAPPY
             VoiceSessionState.ERROR -> YueEmotion.SAD
@@ -169,9 +182,10 @@ object EmotionContextAnalyzer {
 }
 
 /**
- * Centralized Voice Session Manager restoring Version 1 Gemini Live WebSocket pipeline
- * with a strict 10-state machine, single AudioRecord owner, AudioFocus lifecycle,
- * client-side VAD + pre-roll buffering, real-time lip-sync extraction, and bounded reconnects.
+ * Centralized Voice Session Manager owning the Gemini Live WebSocket pipeline,
+ * strict state machine, AudioFocus & single AudioRecord owner, client-side VAD + barge-in,
+ * model-capability validation, exponential backoff reconnects, wake-voice consistency,
+ * and per-stage latency tracking.
  */
 class VoiceSessionManager(
     context: Context,
@@ -193,13 +207,15 @@ class VoiceSessionManager(
         fun onSessionError(message: String)
     }
 
+    private val appContext = context.applicationContext
     private val stateLock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val connectExecutor = Executors.newSingleThreadExecutor()
     private val toolExecutor = Executors.newSingleThreadExecutor()
 
     private val liveClient: GeminiLiveClient = GeminiLiveClient(this)
     private val audioEngine: AudioEngine = AudioEngine(
-        context = context,
+        context = appContext,
         onMicChunk = { bytes, len -> liveClient.sendAudioChunk(bytes, len) },
         onUserSpeechStarted = { handleUserSpeechStarted() },
         onUserSpeechEnded = { handleUserSpeechEnded() },
@@ -223,7 +239,7 @@ class VoiceSessionManager(
                     transitionLocked(VoiceSessionState.ERROR, err)
                 }
             }
-            callback.onSessionError(err)
+            emitErrorOnce(err)
         },
         onAudioFocusLost = { transient ->
             handleAudioFocusChange(transient)
@@ -248,6 +264,27 @@ class VoiceSessionManager(
     @Volatile
     private var currentEmotion: YueEmotion = YueEmotion.CALM
 
+    @Volatile
+    private var activeConnectModel: String = prefs.model
+
+    @Volatile
+    private var wsConnectStartMs: Long = 0L
+
+    @Volatile
+    private var responseWaitStartMs: Long = 0L
+
+    @Volatile
+    private var recordedFirstAudioForTurn = false
+
+    // Captures Yue's real Gemini voice ("Ji, kya hua <Name>?") once so future wakes replay zero-latency
+    @Volatile
+    private var wakeGreetInstructionPending: String? = null
+
+    @Volatile
+    private var recordingWakeCacheKey: String? = null
+    private var wakeCachePcmBuffer: ByteArrayOutputStream? = null
+
+    private val attemptedLiveModels = LinkedHashSet<String>()
     private val pendingTextQueue = ArrayDeque<String>()
 
     @Volatile
@@ -274,6 +311,81 @@ class VoiceSessionManager(
 
     fun getCurrentEmotion(): YueEmotion = currentEmotion
 
+    private fun wakeCacheFileFor(voice: String, greeting: String): File {
+        val dir = File(appContext.filesDir, "wake_cache").apply { mkdirs() }
+        val hash = "${voice.lowercase(Locale.US)}:${greeting.trim()}".hashCode().toUInt().toString(16)
+        return File(dir, "wake_${hash}.pcm")
+    }
+
+    /**
+     * Triggered by "Hey Yue": replays cached real Gemini voice greeting if available (0ms),
+     * otherwise transitions cleanly through WAKE_WORD_DETECTED -> CONNECTING and asks Yue's
+     * configured Gemini voice to speak the greeting consistently (never Android system TTS!).
+     */
+    fun startLiveSessionFromWake(greetingText: String): Boolean {
+        if (prefs.apiKey.isBlank()) {
+            val msg = "Gemini API Key missing. Configure it in Profile & Memory."
+            synchronized(stateLock) { transitionLocked(VoiceSessionState.ERROR, msg) }
+            emitErrorOnce(msg)
+            return false
+        }
+
+        val cacheFile = wakeCacheFileFor(prefs.voice, greetingText)
+        val cachedPcm = if (cacheFile.exists() && cacheFile.length() in 1600L..384_000L) {
+            try {
+                cacheFile.readBytes()
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+
+        synchronized(stateLock) {
+            val st = currentState
+            if (liveSessionActive && VoiceStateMachine.isActiveSession(st)) {
+                if (cachedPcm != null) {
+                    audioEngine.startPlayback(24000)
+                    audioEngine.enqueuePcm(cachedPcm, 24000)
+                } else {
+                    wakeGreetInstructionPending = buildWakePromptInstruction(greetingText)
+                    if (liveClient.isReady) {
+                        val inst = wakeGreetInstructionPending
+                        wakeGreetInstructionPending = null
+                        if (inst != null) liveClient.sendTextMessage(inst)
+                    }
+                }
+                return true
+            }
+
+            userCancelled = false
+            liveSessionActive = true
+            reconnectAttempts = 0
+            attemptedLiveModels.clear()
+            audioEngine.setMicMuted(false)
+            audioEngine.requestAudioFocus()
+            transitionLocked(VoiceSessionState.WAKE_WORD_DETECTED, greetingText)
+
+            if (cachedPcm != null) {
+                audioEngine.startPlayback(24000)
+                audioEngine.enqueuePcm(cachedPcm, 24000)
+                audioEngine.markTurnComplete()
+                wakeGreetInstructionPending = null
+                recordingWakeCacheKey = null
+            } else {
+                recordingWakeCacheKey = cacheFile.absolutePath
+                wakeCachePcmBuffer = ByteArrayOutputStream()
+                wakeGreetInstructionPending = buildWakePromptInstruction(greetingText)
+            }
+            connectLocked(useTools = !prefs.v1MinimalVoiceMode)
+            return true
+        }
+    }
+
+    private fun buildWakePromptInstruction(greetingText: String): String {
+        return "Wake word detected! Respond immediately in ONE warm playful Hindi sentence saying exactly: '$greetingText' — then pause and wait for the user's request."
+    }
+
     /**
      * Prominent Live Session ON toggle: opens one persistent WebSocket + single persistent mic capture.
      */
@@ -283,7 +395,7 @@ class VoiceSessionManager(
             synchronized(stateLock) {
                 transitionLocked(VoiceSessionState.ERROR, msg)
             }
-            callback.onSessionError(msg)
+            emitErrorOnce(msg)
             return false
         }
 
@@ -305,7 +417,9 @@ class VoiceSessionManager(
             userCancelled = false
             liveSessionActive = true
             reconnectAttempts = 0
-            modelFallbackAttempted = false
+            attemptedLiveModels.clear()
+            wakeGreetInstructionPending = null
+            recordingWakeCacheKey = null
             audioEngine.setMicMuted(false)
             audioEngine.requestAudioFocus()
             connectLocked(useTools = !prefs.v1MinimalVoiceMode)
@@ -320,6 +434,9 @@ class VoiceSessionManager(
         synchronized(stateLock) {
             userCancelled = true
             liveSessionActive = false
+            wakeGreetInstructionPending = null
+            recordingWakeCacheKey = null
+            wakeCachePcmBuffer = null
             pendingTextQueue.clear()
             cancelPendingReconnectLocked()
             if (currentState != VoiceSessionState.IDLE) {
@@ -342,10 +459,6 @@ class VoiceSessionManager(
         }
     }
 
-    /**
-     * Mic button inside Live Session mode NEVER acts as push-to-talk; it toggles mic mute/unmute
-     * while preserving the WebSocket and AudioRecord session cleanly.
-     */
     fun toggleMicMute(): Boolean {
         if (!isLiveSessionOn()) {
             return startLiveSession()
@@ -368,7 +481,7 @@ class VoiceSessionManager(
                     if (!audioEngine.startRecording()) {
                         val msg = "Unable to open device microphone"
                         transitionLocked(VoiceSessionState.ERROR, msg)
-                        callback.onSessionError(msg)
+                        emitErrorOnce(msg)
                         return false
                     }
                 }
@@ -387,9 +500,6 @@ class VoiceSessionManager(
         audioEngine.setSpeakerMuted(muted)
     }
 
-    @Volatile
-    private var modelFallbackAttempted = false
-
     fun sendTextTurn(text: String): Boolean {
         val clean = text.trim()
         if (clean.isEmpty()) return false
@@ -398,11 +508,13 @@ class VoiceSessionManager(
             synchronized(stateLock) {
                 transitionLocked(VoiceSessionState.ERROR, msg)
             }
-            callback.onSessionError(msg)
+            emitErrorOnce(msg)
             return false
         }
         synchronized(stateLock) {
             userCancelled = false
+            responseWaitStartMs = System.currentTimeMillis()
+            recordedFirstAudioForTurn = false
             updateEmotionLocked(EmotionContextAnalyzer.inferFromTranscript(clean, YueEmotion.THINKING))
             if (liveClient.isReady) {
                 transitionLocked(VoiceSessionState.PROCESSING, null)
@@ -410,6 +522,7 @@ class VoiceSessionManager(
             }
             pendingTextQueue.addLast(clean)
             if (!liveClient.isConnectingNow) {
+                attemptedLiveModels.clear()
                 audioEngine.requestAudioFocus()
                 connectLocked(useTools = !prefs.v1MinimalVoiceMode)
             }
@@ -420,21 +533,50 @@ class VoiceSessionManager(
     fun release() {
         endLiveSession()
         audioEngine.release()
+        connectExecutor.shutdownNow()
         toolExecutor.shutdownNow()
     }
 
-    private fun connectLocked(useTools: Boolean) {
+    private fun connectLocked(useTools: Boolean, forcedModel: String? = null) {
         cancelPendingReconnectLocked()
         lastErrorMessage = null
         val target = if (reconnectAttempts > 0) VoiceSessionState.RECONNECTING else VoiceSessionState.CONNECTING
-        transitionLocked(target, if (reconnectAttempts > 0) "Reconnecting ($reconnectAttempts/$MAX_RECONNECT_ATTEMPTS)…" else null)
-        liveClient.connect(
-            apiKey = prefs.apiKey,
-            model = prefs.model,
-            voice = prefs.voice,
-            systemPrompt = buildSystemPrompt(),
-            enableTools = useTools
-        )
+        val label = if (reconnectAttempts > 0) {
+            "Reconnecting ($reconnectAttempts/$MAX_RECONNECT_ATTEMPTS)…"
+        } else null
+        transitionLocked(target, label)
+
+        wsConnectStartMs = System.currentTimeMillis()
+        connectExecutor.execute {
+            val keySnap: String
+            val prefModelSnap: String
+            val voiceSnap: String
+            val promptSnap: String
+            synchronized(stateLock) {
+                if (userCancelled) return@execute
+                keySnap = prefs.apiKey
+                prefModelSnap = forcedModel ?: prefs.model
+                voiceSnap = prefs.voice
+                promptSnap = buildSystemPrompt()
+            }
+
+            val validatedModel = GeminiModelCatalog.resolveValidatedLiveModel(keySnap, prefModelSnap)
+            if (validatedModel != prefs.model) {
+                prefs.model = validatedModel
+            }
+            synchronized(stateLock) {
+                if (userCancelled) return@execute
+                activeConnectModel = validatedModel
+                attemptedLiveModels.add(GeminiModelCatalog.normalizeModelName(validatedModel))
+                liveClient.connect(
+                    apiKey = keySnap,
+                    model = validatedModel,
+                    voice = voiceSnap,
+                    systemPrompt = promptSnap,
+                    enableTools = useTools
+                )
+            }
+        }
     }
 
     private fun cancelPendingReconnectLocked() {
@@ -445,6 +587,8 @@ class VoiceSessionManager(
     private fun handleUserSpeechStarted() {
         synchronized(stateLock) {
             if (!liveSessionActive || userCancelled) return
+            recordingWakeCacheKey = null
+            wakeCachePcmBuffer = null
             if (currentState == VoiceSessionState.LISTENING || currentState == VoiceSessionState.CONNECTED) {
                 transitionLocked(VoiceSessionState.USER_SPEAKING, null)
             }
@@ -454,8 +598,8 @@ class VoiceSessionManager(
     private fun handleUserSpeechEnded() {
         synchronized(stateLock) {
             if (!liveSessionActive || userCancelled) return
-            // Keep V1 continuous audio streaming unbroken across pauses so Gemini server VAD never truncates utterances;
-            // only transition UI/state cleanly to PROCESSING while waiting for model response.
+            responseWaitStartMs = System.currentTimeMillis()
+            recordedFirstAudioForTurn = false
             if (currentState == VoiceSessionState.USER_SPEAKING) {
                 transitionLocked(VoiceSessionState.PROCESSING, null)
             }
@@ -465,6 +609,8 @@ class VoiceSessionManager(
     private fun handleBargeInDetected() {
         synchronized(stateLock) {
             if (!liveSessionActive || userCancelled) return
+            recordingWakeCacheKey = null
+            wakeCachePcmBuffer = null
             audioEngine.interruptPlayback()
             transitionLocked(VoiceSessionState.USER_SPEAKING, null)
         }
@@ -494,7 +640,6 @@ class VoiceSessionManager(
             if (transient) {
                 transitionLocked(VoiceSessionState.CONNECTED, "Audio interrupted by system")
             } else if (!audioEngine.getDiagnostics().audioFocusState.startsWith("Granted")) {
-                // Permanent focus loss (e.g., phone call or music app started externally)
                 if (audioEngine.getDiagnostics().audioFocusState == "Lost") {
                     endLiveSession()
                 }
@@ -526,9 +671,21 @@ class VoiceSessionManager(
         }
     }
 
+    private fun emitErrorOnce(message: String) {
+        if (PipelineMetricsTracker.shouldEmitError(message)) {
+            callback.onSessionError(message)
+        }
+    }
+
     // ── GeminiLiveClient.Listener ──
 
     override fun onConnected() {
+        if (wsConnectStartMs > 0L) {
+            PipelineMetricsTracker.recordStageLatency("ws_connect", System.currentTimeMillis() - wsConnectStartMs)
+            wsConnectStartMs = 0L
+        }
+        PipelineMetricsTracker.resetErrorDeduplicator()
+
         synchronized(stateLock) {
             if (userCancelled) {
                 liveClient.disconnect(notifyClose = false)
@@ -551,9 +708,18 @@ class VoiceSessionManager(
                     liveClient.disconnect(notifyClose = false)
                     val err = "Microphone failed to start"
                     transitionLocked(VoiceSessionState.ERROR, err)
-                    callback.onSessionError(err)
+                    emitErrorOnce(err)
                     return
                 }
+            }
+
+            val wakeInst = wakeGreetInstructionPending
+            if (!wakeInst.isNullOrBlank()) {
+                wakeGreetInstructionPending = null
+                responseWaitStartMs = System.currentTimeMillis()
+                recordedFirstAudioForTurn = false
+                liveClient.sendTextMessage(wakeInst)
+                transitionLocked(VoiceSessionState.PROCESSING, null)
             }
 
             while (pendingTextQueue.isNotEmpty()) {
@@ -568,6 +734,20 @@ class VoiceSessionManager(
 
     override fun onAudioReceived(pcmBytes: ByteArray, sampleRateHz: Int) {
         if (userCancelled) return
+        if (!recordedFirstAudioForTurn && responseWaitStartMs > 0L) {
+            recordedFirstAudioForTurn = true
+            PipelineMetricsTracker.recordStageLatency(
+                "live_first_audio",
+                System.currentTimeMillis() - responseWaitStartMs
+            )
+        }
+        val cachePath = recordingWakeCacheKey
+        val cacheBuf = wakeCachePcmBuffer
+        if (cachePath != null && cacheBuf != null && sampleRateHz == 24000) {
+            if (cacheBuf.size() + pcmBytes.size <= 320_000) {
+                cacheBuf.write(pcmBytes)
+            }
+        }
         audioEngine.enqueuePcm(pcmBytes, sampleRateHz)
     }
 
@@ -588,17 +768,21 @@ class VoiceSessionManager(
     }
 
     override fun onToolCall(callId: String, name: String, args: JSONObject) {
+        recordingWakeCacheKey = null
+        wakeCachePcmBuffer = null
         synchronized(stateLock) {
             if (VoiceStateMachine.isActiveSession(currentState)) {
                 transitionLocked(VoiceSessionState.PROCESSING, "Running $name…")
             }
         }
         toolExecutor.execute {
+            val toolStartMs = System.currentTimeMillis()
             val result = try {
                 executeToolAsync(callId, name, args)
             } catch (e: Exception) {
                 "Tool error ($name): ${e.message}"
             }
+            PipelineMetricsTracker.recordStageLatency("tool_exec", System.currentTimeMillis() - toolStartMs)
             liveClient.sendToolResponse(callId, name, result)
             synchronized(stateLock) {
                 if (currentState == VoiceSessionState.PROCESSING && liveClient.isReady) {
@@ -614,6 +798,8 @@ class VoiceSessionManager(
     }
 
     override fun onInterrupted() {
+        recordingWakeCacheKey = null
+        wakeCachePcmBuffer = null
         audioEngine.interruptPlayback()
         callback.onInterrupted()
         synchronized(stateLock) {
@@ -624,6 +810,17 @@ class VoiceSessionManager(
     }
 
     override fun onTurnComplete() {
+        val cachePath = recordingWakeCacheKey
+        val cacheBuf = wakeCachePcmBuffer
+        recordingWakeCacheKey = null
+        wakeCachePcmBuffer = null
+        if (cachePath != null && cacheBuf != null && cacheBuf.size() > 3200) {
+            try {
+                File(cachePath).writeBytes(cacheBuf.toByteArray())
+            } catch (_: Exception) {
+            }
+        }
+
         audioEngine.markTurnComplete()
         callback.onTurnComplete()
         synchronized(stateLock) {
@@ -639,47 +836,36 @@ class VoiceSessionManager(
     }
 
     override fun onError(message: String, closeCode: Int) {
-        val isContentAudioOrModelMismatch = closeCode == 1007 &&
-            (message.contains("CONTENT_TYPE_AUDIO", ignoreCase = true) ||
-                message.contains("not supported for this model", ignoreCase = true) ||
-                message.contains("not found", ignoreCase = true))
+        val classified = GeminiModelCatalog.classifyError(closeCode, message)
 
-        if (!userCancelled && isContentAudioOrModelMismatch && !modelFallbackAttempted &&
-            prefs.model != Prefs.DEFAULT_MODEL
-        ) {
-            modelFallbackAttempted = true
-            prefs.model = Prefs.DEFAULT_MODEL
-            synchronized(stateLock) {
-                cancelPendingReconnectLocked()
-                audioEngine.stopRecording()
-                transitionLocked(VoiceSessionState.RECONNECTING, "Switching to ${Prefs.DEFAULT_MODEL.removePrefix("models/")}…")
-                connectLocked(useTools = !prefs.v1MinimalVoiceMode)
+        if (!userCancelled && classified.shouldFallbackModel) {
+            val nextCandidate = GeminiModelCatalog.getLiveModelFallbackList(prefs.apiKey, activeConnectModel)
+                .firstOrNull { GeminiModelCatalog.normalizeModelName(it) !in attemptedLiveModels }
+            if (nextCandidate != null) {
+                prefs.model = nextCandidate
+                synchronized(stateLock) {
+                    cancelPendingReconnectLocked()
+                    audioEngine.stopRecording()
+                    transitionLocked(
+                        VoiceSessionState.RECONNECTING,
+                        "Switching to ${nextCandidate.removePrefix("models/")}…"
+                    )
+                    connectLocked(useTools = !prefs.v1MinimalVoiceMode, forcedModel = nextCandidate)
+                }
+                return
             }
-            return
         }
-
-        val transientDisconnect = !userCancelled &&
-            (closeCode == 0 || closeCode == 1006 || closeCode == 1011 ||
-                message.contains("GoAway", ignoreCase = true) ||
-                message.contains("reset", ignoreCase = true) ||
-                message.contains("closed", ignoreCase = true) ||
-                message.contains("timeout", ignoreCase = true)) &&
-            closeCode != 1007 &&
-            closeCode != 1008 &&
-            closeCode != 401 &&
-            closeCode != 403 &&
-            !message.contains("API key", ignoreCase = true)
 
         synchronized(stateLock) {
             cancelPendingReconnectLocked()
             audioEngine.stopRecording()
-            if (transientDisconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+            if (!userCancelled && classified.shouldRetry && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
                 reconnectAttempts++
+                val delayMs = 1500L shl (reconnectAttempts - 1)
                 transitionLocked(
                     VoiceSessionState.RECONNECTING,
-                    "Reconnecting ($reconnectAttempts/$MAX_RECONNECT_ATTEMPTS)…"
+                    "Reconnecting ($reconnectAttempts/$MAX_RECONNECT_ATTEMPTS) in ${delayMs / 1000.0}s…"
                 )
-                val delayMs = 1200L * reconnectAttempts
                 val r = Runnable {
                     synchronized(stateLock) {
                         if (!userCancelled) {
@@ -696,10 +882,10 @@ class VoiceSessionManager(
             audioEngine.stopPlayback()
             audioEngine.abandonAudioFocus()
             liveClient.disconnect(notifyClose = false)
-            lastErrorMessage = message
-            transitionLocked(VoiceSessionState.ERROR, message)
+            lastErrorMessage = classified.userMessage
+            transitionLocked(VoiceSessionState.ERROR, classified.userMessage)
         }
-        callback.onSessionError(message)
+        emitErrorOnce(classified.userMessage)
     }
 
     override fun onClosed(reason: String, code: Int) {
@@ -716,6 +902,6 @@ class VoiceSessionManager(
     }
 
     companion object {
-        private const val MAX_RECONNECT_ATTEMPTS = 2
+        private const val MAX_RECONNECT_ATTEMPTS = 3
     }
 }

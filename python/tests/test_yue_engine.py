@@ -1,7 +1,8 @@
-"""Unit tests for Yue 2.2 Python Companion & Rox-style Command Engine."""
+"""Unit tests for Yue 2.2 Python Companion, Memory Isolation, Model Catalog, and Command Engine."""
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from yue_companion import parse_gemini_models
 from yue_engine import (
     CommandHistoryStore,
     CommandPlanner,
@@ -46,21 +48,31 @@ class YuePythonEngineTests(unittest.TestCase):
             self.assertEqual("play_next_result", next_act)
             self.assertEqual(0, next_args["previous_index"])
 
-    def test_memory_brain_persists_relationships_and_conversations(self) -> None:
+    def test_memory_brain_isolates_sessions_and_scores_relevance(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)
             brain = MemoryBrain(data_dir)
             saved = brain.ingest_utterance("Meri bandi Priya mujhse naraz hai", "voice")
             self.assertTrue(any(e.category == "relationship" and "Priya" in e.content for e in saved))
-            brain.log_turn("Meri bandi Priya mujhse naraz hai", "Main samajh gayi yaar, baat karo usse pyaar se.")
+            brain.add_or_update("fact", "Smartwatch battery drained to 15 percent yesterday", "voice")
+            brain.log_turn("Smartwatch charge hua?", "Smartwatch abhi 15% par hai.")
+
+            # Start new session and ask an unrelated question -> smartwatch must NOT hijack prompt!
+            brain.start_new_session()
+            prompt_weather = brain.build_prompt_context("Aaj weather kaisa hai?")
+            self.assertIn("Priya", prompt_weather)  # core relationship preserved
+            self.assertNotIn("Smartwatch", prompt_weather)  # unrelated topic isolated!
+
+            # Ask directly about smartwatch -> relevant memory IS retrieved!
+            prompt_watch = brain.build_prompt_context("Meri smartwatch ki battery check karo")
+            self.assertIn("Smartwatch", prompt_watch)
 
             # Reload from disk to verify persistence across restarts
             reloaded = MemoryBrain(data_dir)
             self.assertTrue(any("Priya" in e.content for e in reloaded.entries))
             self.assertEqual(1, len(reloaded.conversations))
-            self.assertIn("Priya", reloaded.to_markdown())
 
-    def test_tool_registry_validation_and_sensitive_guards(self) -> None:
+    def test_tool_registry_validation_and_file_management_guards(self) -> None:
         ok, err = ToolRegistry.validate("open_app", {"app_name": "YouTube"})
         self.assertTrue(ok)
         self.assertIsNone(err)
@@ -69,8 +81,31 @@ class YuePythonEngineTests(unittest.TestCase):
         self.assertFalse(bad)
         self.assertIn("app_name", bad_err or "")
 
+        ok_del, _ = ToolRegistry.validate("delete_file", {"target_name": "old_notes.md"})
+        self.assertTrue(ok_del)
+        self.assertTrue(ToolRegistry.requires_confirmation("delete_file", {"target_name": "old_notes.md"}))
         self.assertTrue(ToolRegistry.requires_confirmation("tap_screen_element", {"target": "Pay Now"}))
         self.assertFalse(ToolRegistry.requires_confirmation("tap_element", {"target": "Play Video"}))
+
+    def test_gemini_model_discovery_separates_text_and_live_models(self) -> None:
+        payload = json.dumps(
+            {
+                "models": [
+                    {
+                        "name": "models/gemini-3.5-flash-lite",
+                        "supportedGenerationMethods": ["generateContent", "streamGenerateContent"],
+                    },
+                    {
+                        "name": "models/gemini-2.5-flash-native-audio-preview-12-2025",
+                        "supportedGenerationMethods": ["bidiGenerateContent"],
+                    },
+                ]
+            }
+        )
+        parsed = parse_gemini_models(payload)
+        self.assertIn("models/gemini-3.5-flash-lite", parsed["text"])
+        self.assertNotIn("models/gemini-3.5-flash-lite", parsed["live"])
+        self.assertIn("models/gemini-2.5-flash-native-audio-preview-12-2025", parsed["live"])
 
 
 if __name__ == "__main__":

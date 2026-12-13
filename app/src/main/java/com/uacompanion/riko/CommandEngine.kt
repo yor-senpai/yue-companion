@@ -26,13 +26,14 @@ class CommandEngine(
     var onCommandUpdated: ((CommandRecord) -> Unit)? = null
 
     fun execute(rawName: String, args: JSONObject): AgentActionResult {
+        val startMs = System.currentTimeMillis()
         val name = ToolRegistry.canonicalName(rawName)
         val (valid, validationErr) = ToolRegistry.validateArgs(name, args)
         val record = CommandRecord(
             intent = buildIntentSummary(name, args),
             actionName = name,
             targetApp = args.optString("app_name", args.optString("app_preference", "")),
-            query = args.optString("query", args.optString("target", args.optString("text", ""))),
+            query = args.optString("query", args.optString("target", args.optString("target_name", args.optString("text", "")))),
             argsJson = args.toString(),
             currentStep = "Validating arguments",
             status = CommandStatus.PENDING
@@ -104,6 +105,7 @@ class CommandEngine(
         if (lastIdx >= 0) {
             record.steps[lastIdx] = record.steps[lastIdx].copy(status = finalStatus, detail = actionResult.badgeText)
         }
+        PipelineMetricsTracker.recordStageLatency("tool_exec", System.currentTimeMillis() - startMs)
         publish(record)
         return actionResult
     }

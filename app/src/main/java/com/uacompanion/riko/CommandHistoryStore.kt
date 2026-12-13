@@ -70,9 +70,9 @@ class CommandHistoryStore(private val prefs: Prefs) {
         }
     }
 
-    fun buildLiveContextBlock(): String {
-        val recent = getRecent(5)
-        val music = getPlaybackContext()
+    fun buildLiveContextBlock(nowMs: Long = System.currentTimeMillis()): String {
+        val recent = getRecent(5).filter { (nowMs - it.updatedAtMs) <= STALE_COMMAND_TTL_MS }
+        val music = getPlaybackContext()?.takeIf { (nowMs - it.updatedAtMs) <= STALE_PLAYBACK_TTL_MS }
         if (recent.isEmpty() && music == null) return ""
 
         return buildString {
@@ -132,5 +132,7 @@ class CommandHistoryStore(private val prefs: Prefs) {
 
     companion object {
         private const val MAX_RECORDS = 20
+        private const val STALE_COMMAND_TTL_MS = 12 * 60 * 1000L
+        private const val STALE_PLAYBACK_TTL_MS = 30 * 60 * 1000L
     }
 }

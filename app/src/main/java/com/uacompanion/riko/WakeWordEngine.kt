@@ -132,8 +132,10 @@ class WakeWordEngine(
 ) {
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
+    private val enabled = AtomicBoolean(false)
     private val pausedForLive = AtomicBoolean(false)
     private val preparingModel = AtomicBoolean(false)
+    private val workerLock = Any()
 
     private var workerThread: Thread? = null
     private var voskModel: Model? = null
@@ -203,6 +205,7 @@ class WakeWordEngine(
     }
 
     fun startListening() {
+        enabled.set(true)
         if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -214,7 +217,7 @@ class WakeWordEngine(
 
         if (!isModelReady()) {
             prepareModelAsync { ok, _ ->
-                if (ok && !pausedForLive.get()) {
+                if (ok && enabled.get() && !pausedForLive.get()) {
                     startWorkerInternal()
                 }
             }
@@ -225,46 +228,70 @@ class WakeWordEngine(
 
     fun pauseForLiveSession() {
         pausedForLive.set(true)
-        stopWorkerOnly()
-        updateState(WakeWordState.PAUSED_FOR_LIVE, "Paused while Gemini Live mic is active")
+        stopWorkerAsync()
+        if (enabled.get()) {
+            updateState(WakeWordState.PAUSED_FOR_LIVE, "Paused while Gemini Live mic is active")
+        }
     }
 
     fun resumeAfterLiveSession() {
+        if (!enabled.get()) return
         pausedForLive.set(false)
         startListening()
     }
 
     fun stopListening() {
+        enabled.set(false)
         pausedForLive.set(false)
-        stopWorkerOnly()
-        try {
-            voskModel?.close()
-        } catch (_: Exception) {
-        }
-        voskModel = null
         updateState(WakeWordState.DISABLED, "Off")
+        stopWorkerAsync(releaseModel = true)
     }
 
-    private fun stopWorkerOnly() {
+    private fun stopWorkerAsync(releaseModel: Boolean = false) {
         running.set(false)
-        workerThread?.interrupt()
-        try {
-            workerThread?.join(500L)
-        } catch (_: Exception) {
+        val oldThread: Thread?
+        synchronized(workerLock) {
+            oldThread = workerThread
+            workerThread = null
         }
-        workerThread = null
+        oldThread?.interrupt()
+        if (releaseModel) {
+            Thread({
+                try {
+                    oldThread?.join(450L)
+                } catch (_: Exception) {
+                }
+                synchronized(workerLock) {
+                    if (!running.get() && !enabled.get()) {
+                        try {
+                            voskModel?.close()
+                        } catch (_: Exception) {
+                        }
+                        voskModel = null
+                    }
+                }
+            }, "yue-wake-cleanup").apply {
+                isDaemon = true
+                start()
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
     private fun startWorkerInternal() {
+        if (!enabled.get() || pausedForLive.get()) return
         if (running.getAndSet(true)) return
-        workerThread = Thread({
+        val thread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             var record: AudioRecord? = null
             var recognizer: Recognizer? = null
             try {
+                val loadStartMs = System.currentTimeMillis()
                 val modelDir = modelDirectory()
-                val model = voskModel ?: Model(modelDir.absolutePath).also { voskModel = it }
+                val model = synchronized(workerLock) {
+                    if (!enabled.get()) return@Thread
+                    voskModel ?: Model(modelDir.absolutePath).also { voskModel = it }
+                }
                 val wordsFile = listOf(
                     File(modelDir, "graph/words.txt"),
                     File(modelDir, "words.txt")
@@ -300,7 +327,9 @@ class WakeWordEngine(
                     )
                 }
                 if (record.state != AudioRecord.STATE_INITIALIZED) {
-                    updateState(WakeWordState.ERROR, "Unable to open background microphone")
+                    if (enabled.get() && !pausedForLive.get()) {
+                        updateState(WakeWordState.ERROR, "Unable to open background microphone")
+                    }
                     running.set(false)
                     return@Thread
                 }
@@ -308,11 +337,17 @@ class WakeWordEngine(
                 val activeRec = record
                 activeRec.startRecording()
                 updateState(WakeWordState.LISTENING, "Listening offline for 'Hey Yue'")
+                PipelineMetricsTracker.recordStageLatency("wake_detect", System.currentTimeMillis() - loadStartMs)
                 val buffer = ByteArray(4096)
                 var lastTriggerMs = 0L
 
-                while (running.get() && !pausedForLive.get() && !Thread.currentThread().isInterrupted) {
-                    val read = activeRec.read(buffer, 0, buffer.size)
+                while (running.get() && enabled.get() && !pausedForLive.get() && !Thread.currentThread().isInterrupted) {
+                    val read = try {
+                        activeRec.read(buffer, 0, buffer.size)
+                    } catch (_: Exception) {
+                        -1
+                    }
+                    if (!running.get() || !enabled.get() || pausedForLive.get()) break
                     if (read <= 0) continue
 
                     val isFinal = recognizer.acceptWaveForm(buffer, read)
@@ -337,7 +372,7 @@ class WakeWordEngine(
                     }
                 }
             } catch (e: Exception) {
-                if (running.get() && !pausedForLive.get()) {
+                if (running.get() && enabled.get() && !pausedForLive.get()) {
                     updateState(WakeWordState.ERROR, e.message ?: "Wake recognizer stopped")
                 }
             } finally {
@@ -355,7 +390,11 @@ class WakeWordEngine(
                 } catch (_: Exception) {
                 }
             }
-        }, "yue-wake-word").apply { start() }
+        }, "yue-wake-word")
+        synchronized(workerLock) {
+            workerThread = thread
+        }
+        thread.start()
     }
 
     private fun copyAssetsFolder(assetPath: String, destDir: File) {

@@ -4,14 +4,18 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
@@ -23,6 +27,7 @@ class YueAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        recordDiag("CONNECTED", "Accessibility service bound to Android window hierarchy")
         onConnectionChanged?.invoke(true)
     }
 
@@ -31,12 +36,22 @@ class YueAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        // No persistent speech queue owned here
+        recordDiag("INTERRUPT", "Accessibility service interrupted by system")
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (instance === this) {
+            instance = null
+            recordDiag("UNBIND", "Accessibility service unbound by Android")
+            onConnectionChanged?.invoke(false)
+        }
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         if (instance === this) {
             instance = null
+            recordDiag("DESTROYED", "Accessibility service destroyed")
             onConnectionChanged?.invoke(false)
         }
         super.onDestroy()
@@ -573,6 +588,35 @@ class YueAccessibilityService : AccessibilityService() {
                 osEnabled -> ConnectionStatus.OS_ENABLED_BINDING_PENDING
                 prefs.screenControlEnabled -> ConnectionStatus.DISABLED_BY_ANDROID
                 else -> ConnectionStatus.OFF
+            }
+        }
+
+        private val diagLock = Any()
+        private val diagHistory = ArrayDeque<String>()
+
+        fun recordDiag(event: String, detail: String) {
+            val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+            val line = "[$stamp] $event: $detail"
+            synchronized(diagLock) {
+                if (diagHistory.size >= 15) diagHistory.removeLast()
+                diagHistory.addFirst(line)
+            }
+        }
+
+        fun getDiagSummary(): String {
+            synchronized(diagLock) {
+                return if (diagHistory.isEmpty()) "No Accessibility lifecycle events yet"
+                else diagHistory.take(5).joinToString(" | ")
+            }
+        }
+
+        fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+            return try {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+            } catch (_: Exception) {
+                false
             }
         }
     }

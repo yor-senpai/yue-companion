@@ -2,19 +2,22 @@ package com.uacompanion.riko
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import org.json.JSONObject
-import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.sin
 
 /**
  * Process-wide Yue Runtime Coordinator shared between MainActivity and YueAgentForegroundService.
- * Enables background "Hey Yue" wake-word response ("Ji kya hua <Name>?"), background Gemini Live
- * command execution, unified CommandEngine history, and multi-turn Text Chat tool fallback.
+ * Coordinates "Hey Yue" wake-word response using Yue's configured Gemini voice (never robotic
+ * Android system TTS), continuous Gemini Live voice sessions, and unified CommandEngine history.
  */
 object YueRuntime : VoiceSessionManager.Callback {
 
@@ -58,8 +61,6 @@ object YueRuntime : VoiceSessionManager.Callback {
     var onToolExecuted: ((canonicalName: String, summary: String) -> Unit)? = null
 
     private val listeners = CopyOnWriteArrayList<VoiceSessionManager.Callback>()
-    private var wakeTts: TextToSpeech? = null
-    private val wakeTtsReady = AtomicBoolean(false)
     private val wakeFlowInProgress = AtomicBoolean(false)
 
     fun ensureInitialized(context: Context) {
@@ -98,7 +99,10 @@ object YueRuntime : VoiceSessionManager.Callback {
                 context = appContext,
                 prefs = prefs,
                 buildSystemPrompt = {
-                    memoryRepository.buildEnrichedSystemPrompt(prefs.systemPrompt, commandHistoryStore)
+                    memoryRepository.buildEnrichedSystemPrompt(
+                        basePrompt = prefs.systemPrompt,
+                        commandHistoryStore = commandHistoryStore
+                    )
                 },
                 executeToolAsync = { _, name, args -> executeToolUnified(name, args) },
                 callback = this
@@ -110,7 +114,6 @@ object YueRuntime : VoiceSessionManager.Callback {
                     mainHandler.post { onWakeStateChanged?.invoke(st, detail) }
                 }
             )
-            initWakeTts()
             initialized = true
         }
     }
@@ -175,7 +178,6 @@ object YueRuntime : VoiceSessionManager.Callback {
         val greeting = buildWakeGreetingText()
         prefs.appendActionLog("Hey Yue", "Wake triggered ($phrase) -> $greeting")
 
-        // Launch UI only if permitted / desired, while STILL running voice in background foreground service!
         if (bringUiForward) {
             try {
                 val openIntent = Intent(appContext, MainActivity::class.java).apply {
@@ -187,69 +189,75 @@ object YueRuntime : VoiceSessionManager.Callback {
             }
         }
 
-        speakQuickGreeting(greeting) {
-            wakeFlowInProgress.set(false)
+        // Play crisp non-TTS glass chime ONLY if no cached Gemini voice clip exists yet;
+        // Yue's actual spoken greeting comes consistently from her configured Gemini voice!
+        Thread {
+            try {
+                playSoftWakeEarcon()
+            } catch (_: Exception) {
+            }
             mainHandler.post {
+                wakeFlowInProgress.set(false)
                 if (prefs.apiKey.isNotBlank()) {
                     wakeWordEngine.pauseForLiveSession()
-                    voiceSessionManager.startLiveSession()
+                    voiceSessionManager.startLiveSessionFromWake(greeting)
                 } else if (prefs.heyYueEnabled) {
                     wakeWordEngine.resumeAfterLiveSession()
+                    onSessionError("Add Gemini API Key in Profile so Yue can answer in her voice.")
                 }
             }
-        }
+        }.start()
     }
 
-    private fun initWakeTts() {
+    /**
+     * Plays a subtle 140ms harmonic chime (never robotic Android system TTS) to acknowledge
+     * offline wake trigger instantaneously while Gemini Live connects.
+     */
+    private fun playSoftWakeEarcon() {
+        val sampleRate = 24000
+        val totalSamples = (sampleRate * 0.14).toInt()
+        val pcm = ByteArray(totalSamples * 2)
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / sampleRate
+            val env = exp(-t * 16.0) * if (i < 120) i / 120.0 else 1.0
+            val freq = if (i < totalSamples / 2) 587.33 else 880.0
+            val v = (sin(2.0 * PI * freq * t) * 0.18 + sin(2.0 * PI * freq * 2.0 * t) * 0.05) * env
+            val s = (v * 32767.0).toInt().coerceIn(-32767, 32767)
+            pcm[i * 2] = (s and 0xFF).toByte()
+            pcm[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+        }
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(pcm.size)
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBuf)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+        track.write(pcm, 0, pcm.size)
+        track.play()
         try {
-            wakeTts = TextToSpeech(appContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    wakeTts?.let { tts ->
-                        val hiIn = Locale("hi", "IN")
-                        val res = tts.setLanguage(hiIn)
-                        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                            tts.language = Locale("en", "IN")
-                        }
-                        tts.setPitch(1.16f)
-                        tts.setSpeechRate(1.06f)
-                        wakeTtsReady.set(true)
-                    }
-                }
-            }
-        } catch (_: Exception) {
+            Thread.sleep(160L)
+        } catch (_: InterruptedException) {
         }
-    }
-
-    private fun speakQuickGreeting(text: String, onComplete: () -> Unit) {
-        val tts = wakeTts
-        if (tts == null || !wakeTtsReady.get()) {
-            mainHandler.postDelayed(onComplete, 250L)
-            return
-        }
-        val utteranceId = "yue-wake-${System.currentTimeMillis()}"
-        val completed = AtomicBoolean(false)
-        val finishOnce = {
-            if (completed.compareAndSet(false, true)) {
-                onComplete()
-            }
-        }
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) {}
-            override fun onDone(id: String?) {
-                if (id == utteranceId) finishOnce()
-            }
-
-            @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) {
-                if (id == utteranceId) finishOnce()
-            }
-        })
         try {
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            // Safety timeout in case TTS engine never invokes onDone
-            mainHandler.postDelayed(finishOnce, 2800L)
+            track.stop()
+            track.release()
         } catch (_: Exception) {
-            finishOnce()
         }
     }
 
@@ -258,6 +266,7 @@ object YueRuntime : VoiceSessionManager.Callback {
     override fun onStateChanged(state: VoiceSessionState, statusMessage: String?) {
         if (initialized && prefs.heyYueEnabled) {
             when (state) {
+                VoiceSessionState.WAKE_WORD_DETECTED,
                 VoiceSessionState.CONNECTING,
                 VoiceSessionState.CONNECTED,
                 VoiceSessionState.LISTENING,

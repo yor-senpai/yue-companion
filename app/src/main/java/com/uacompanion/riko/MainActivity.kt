@@ -92,6 +92,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     private var isSyncingSettingsSwitches = false
     private var isSyncingProfileControls = false
     private var isKeyVisibleInProfile = false
+    private val textRequestInFlight = AtomicBoolean(false)
 
     private val chatMessages = mutableListOf<ChatMessage>()
     private val currentUserTurn = StringBuilder()
@@ -313,6 +314,9 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         refreshAllScreens()
         updateVoiceUiState(VoiceSessionState.IDLE, null)
         checkOptionalBackendHealth()
+        if (prefs.apiKey.isNotBlank()) {
+            Thread { GeminiModelCatalog.discoverModels(prefs.apiKey) }.start()
+        }
     }
 
     private fun seedInitialChatMessage() {
@@ -339,9 +343,9 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             ChatMessage(
                 id = "m-welcome",
                 sender = ChatMessage.Sender.YUE,
-                text = "Welcome to Yue 2.2. Say 'Hey Yue' anytime, tap Start Live Session for voice, or send a message below.",
+                text = "Welcome to Yue 2.2 (v5.3.0). Say 'Hey Yue' anytime, tap Start Live Session for voice, or send a message below.",
                 time = nowTime(),
-                toolBadge = "Yue 2.2 · Gemini Live Ready"
+                toolBadge = "Yue 2.2 · Gemini Ready"
             )
         )
     }
@@ -681,41 +685,57 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             return
         }
 
-        // Use reliable Gemini 2.5 Flash REST + ToolRegistry loop when Live Voice session isn't open
-        // (avoids 1007 CONTENT_TYPE_AUDIO and guarantees real command tool execution in Text Chat)
+        if (!textRequestInFlight.compareAndSet(false, true)) {
+            showToast("Yue is still finishing the previous request…")
+            return
+        }
+
+        // Use centralized GeminiModelCatalog REST model (gemini-3.5-flash-lite + 404 failover)
+        // with full ToolRegistry execution and relevance-filtered memory context.
         binding.incChat.chatToolBanner.visibility = View.VISIBLE
         binding.incChat.chatToolBannerText.text = "Yue thinking & running tools…"
         binding.incChat.btnChatRetry.visibility = View.GONE
 
         Thread {
-            val sysPrompt = memoryRepository.buildEnrichedSystemPrompt(
-                prefs.systemPrompt,
-                YueRuntime.commandHistoryStore
-            )
-            val recentTurns = memoryRepository.getRecentConversationPairs(10)
-            val res = GeminiTextFallbackClient.sendTextWithTools(
-                apiKey = prefs.apiKey,
-                systemPrompt = sysPrompt,
-                recentTurns = recentTurns,
-                userMessage = text,
-                executeTool = { toolName, args -> executeToolAndLog(toolName, args) }
-            )
-            runOnUiThread {
-                binding.incChat.chatToolBanner.visibility = View.GONE
-                if (res.isSuccess) {
-                    val cleanReply = YueResponseSanitizer.sanitizeOutputText(
-                        res.getOrDefault("Done."),
-                        YueRuntime.resolveUserFirstName()
-                    )
-                    appendChatMessage(ChatMessage.Sender.YUE, cleanReply, toolBadge = "Yue Command Engine")
-                    memoryRepository.logConversationTurn(text, cleanReply)
-                } else {
-                    val err = res.exceptionOrNull()?.message ?: "Request failed"
-                    appendChatMessage(ChatMessage.Sender.SYSTEM, "Chat error: $err", isError = true)
-                    binding.incChat.chatToolBanner.visibility = View.VISIBLE
-                    binding.incChat.chatToolBannerText.text = err
-                    binding.incChat.btnChatRetry.visibility = View.VISIBLE
+            try {
+                val sysPrompt = memoryRepository.buildEnrichedSystemPrompt(
+                    basePrompt = prefs.systemPrompt,
+                    commandHistoryStore = YueRuntime.commandHistoryStore,
+                    currentUserQuery = text
+                )
+                val recentTurns = memoryRepository.getRecentConversationPairs(
+                    limit = 6,
+                    activeSessionOnly = true
+                )
+                val res = GeminiTextFallbackClient.sendTextWithTools(
+                    apiKey = prefs.apiKey,
+                    systemPrompt = sysPrompt,
+                    recentTurns = recentTurns,
+                    userMessage = text,
+                    preferredModel = prefs.textModel,
+                    executeTool = { toolName, args -> executeToolAndLog(toolName, args) }
+                )
+                runOnUiThread {
+                    binding.incChat.chatToolBanner.visibility = View.GONE
+                    if (res.isSuccess) {
+                        val cleanReply = YueResponseSanitizer.sanitizeOutputText(
+                            res.getOrDefault("Done."),
+                            YueRuntime.resolveUserFirstName()
+                        )
+                        appendChatMessage(ChatMessage.Sender.YUE, cleanReply, toolBadge = "Yue Command Engine")
+                        memoryRepository.logConversationTurn(text, cleanReply)
+                    } else {
+                        val err = res.exceptionOrNull()?.message ?: "Request failed"
+                        if (PipelineMetricsTracker.shouldEmitError(err)) {
+                            appendChatMessage(ChatMessage.Sender.SYSTEM, "Chat error: $err", isError = true)
+                        }
+                        binding.incChat.chatToolBanner.visibility = View.VISIBLE
+                        binding.incChat.chatToolBannerText.text = err
+                        binding.incChat.btnChatRetry.visibility = View.VISIBLE
+                    }
                 }
+            } finally {
+                textRequestInFlight.set(false)
             }
         }.start()
     }
@@ -905,6 +925,19 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             if (prefs.firstName.isNotBlank()) {
                 val full = listOf(prefs.firstName, prefs.lastName).filter { it.isNotBlank() }.joinToString(" ")
                 memoryRepository.addOrUpdate("identity", "User's name is $full", "profile")
+            }
+            if (prefs.apiKey.isNotBlank()) {
+                Thread {
+                    val discovered = GeminiModelCatalog.discoverModels(prefs.apiKey, forceRefresh = true)
+                    val validatedLive = GeminiModelCatalog.resolveValidatedLiveModel(prefs.apiKey, prefs.model)
+                    if (validatedLive != prefs.model) prefs.model = validatedLive
+                    runOnUiThread {
+                        if (!isDestroyed) refreshProfileScreen()
+                        if (discovered.isNotEmpty()) {
+                            showToast("Verified ${discovered.size} Gemini models")
+                        }
+                    }
+                }.start()
             }
             memoryRepository.syncWithCloudAndFolder {
                 runOnUiThread { refreshProfileScreen() }
@@ -1319,16 +1352,20 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
 
         // Screen Control: reconcile saved preference vs actual Android Accessibility state
         val accReconciled = YueAccessibilityService.reconcileState(this, prefs)
+        val batteryExempt = YueAccessibilityService.isIgnoringBatteryOptimizations(this)
+        val batteryHint = if (!batteryExempt && accReconciled != YueAccessibilityService.Companion.ConnectionStatus.OFF) {
+            " (Battery Opt active: exempt Yue if OS stops service)"
+        } else ""
         s.swSetScreenControl.isChecked = prefs.screenControlEnabled
         when (accReconciled) {
             YueAccessibilityService.Companion.ConnectionStatus.CONNECTED -> {
-                s.tvSetScreenControlStatus.text = "Status: Permission available & Connected"
+                s.tvSetScreenControlStatus.text = "Status: Permission available & Connected$batteryHint"
                 s.tvSetScreenControlStatus.setTextColor(lavender)
                 s.btnSetOpenAccessibility.visibility = View.GONE
             }
             YueAccessibilityService.Companion.ConnectionStatus.OS_ENABLED_BINDING_PENDING -> {
                 s.tvSetScreenControlStatus.text =
-                    "Status: Enabled in Android Settings (binding pending — toggle OFF/ON in Accessibility Settings if unresponsive)"
+                    "Status: Enabled in Android Settings (binding pending — toggle OFF/ON if unresponsive)$batteryHint"
                 s.tvSetScreenControlStatus.setTextColor(amber)
                 s.btnSetOpenAccessibility.visibility = View.VISIBLE
             }
@@ -1501,6 +1538,12 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
         val m = binding.incMonitor
         m.btnMonitorBack.setOnClickListener { navigateTo(ScreenId.HOME) }
         m.btnMonitorRefresh.setOnClickListener {
+            if (prefs.apiKey.isNotBlank()) {
+                Thread {
+                    GeminiModelCatalog.discoverModels(prefs.apiKey, forceRefresh = true)
+                    runOnUiThread { if (!isDestroyed) refreshMonitorScreen() }
+                }.start()
+            }
             refreshMonitorScreen()
             showToast("Telemetry refreshed")
         }
@@ -1862,6 +1905,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
 
         val statusLabel = when (state) {
             VoiceSessionState.IDLE -> getString(R.string.status_idle)
+            VoiceSessionState.WAKE_WORD_DETECTED -> customMsg ?: "Wake detected · Connecting…"
             VoiceSessionState.CONNECTING -> getString(R.string.status_connecting)
             VoiceSessionState.CONNECTED -> customMsg ?: getString(R.string.status_connected)
             VoiceSessionState.LISTENING -> getString(R.string.status_ready)
@@ -2022,6 +2066,7 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
             if (!prefs.screenReadingEnabled && !voiceSessionManager.isLiveSessionOn()) {
                 YueAgentForegroundService.stop(this)
             }
+            showToast("Hey Yue wake listener turned Off")
             refreshSettingsScreen()
         }
     }
@@ -2158,28 +2203,33 @@ class MainActivity : AppCompatActivity(), VoiceSessionManager.Callback {
     private fun buildDiagnosticsReport(): String {
         val diag = voiceSessionManager.getAudioDiagnostics()
         val (wsSent, wsRecv) = voiceSessionManager.getWsCounters()
+        val orb = binding.incHome.jarvisOrbView
+        val vrm = vrmAvatarController.latestTelemetry
         val cap = DeviceCapability.inspect(
             this,
             vrmAvatarController.maxWebGlTextureSize,
             vrmAvatarController.gpuRendererName
         )
+        val rttMs = PipelineMetricsTracker.getStageLatency("gemini_rtt")
+        val batteryExempt = YueAccessibilityService.isIgnoringBatteryOptimizations(this)
         return buildString {
-            appendLine("=== YUE 2.2 (v5.2.0) DIAGNOSTICS ===")
-            appendLine("Voice State : ${voiceSessionManager.currentState}")
+            appendLine("=== YUE 2.2 (v5.3.0) DEVICE DIAGNOSTICS ===")
+            appendLine("Device      : ${cap.deviceModel} | ${cap.androidVersion}")
+            appendLine("CPU / GPU   : ${cap.cpuSummary} | GPU=${cap.gpuRenderer} (MaxTex=${cap.maxWebGlTextureSize})")
+            appendLine("Memory      : ${cap.availableRamMb}/${cap.totalRamMb} MB free | AppRAM=${cap.appRamMb} MB (${cap.tier.label}, ${cap.thermalLabel})")
+            appendLine("Render FPS  : Orb=${orb.currentFps} FPS (Avg=${orb.avgFps}, Drops=${orb.frameDrops}) | VRM=${vrm.liveFps} FPS (Avg=${vrm.avgFps}, Drops=${vrm.frameDrops})")
+            appendLine("VRM Perf    : ${vrmAvatarController.lastTelemetrySummary} | Tris=${vrm.triangles} Draws=${vrm.drawCalls}")
+            appendLine("Net / Timing: GeminiRTT=${if (rttMs >= 0) "${rttMs}ms" else "Tap Refresh"} | ${PipelineMetricsTracker.formatSummary()}")
+            appendLine("Gemini Live : ${voiceSessionManager.getLastWsStatus()} | State=${voiceSessionManager.currentState} (Tx=$wsSent Rx=$wsRecv)")
+            appendLine("Models      : Live=${prefs.model.removePrefix("models/")} | Text=${prefs.textModel.removePrefix("models/")} | Voice=${prefs.voice} | Key=${Prefs.maskSecret(prefs.apiKey)}")
             appendLine("Wake Engine : ${YueRuntime.wakeWordEngine.state} (${YueRuntime.wakeWordEngine.statusDetail})")
-            appendLine("Live Socket : ${voiceSessionManager.getLastWsStatus()} (Tx=$wsSent Rx=$wsRecv)")
-            appendLine("API Key     : ${Prefs.maskSecret(prefs.apiKey)}")
-            appendLine("Theme / Orb : ${prefs.themePreset.label} | ${prefs.orbProfile} (${binding.incHome.jarvisOrbView.currentFps} FPS)")
-            appendLine("VRM Status  : ${vrmAvatarController.lastTelemetrySummary}")
-            appendLine("Device RAM  : ${cap.availableRamMb}/${cap.totalRamMb} MB free (${cap.tier.label}, ${cap.thermalLabel})")
-            appendLine("Audio I/O   : In=${diag.inputSampleRateHz}Hz(${diag.activeMicSource}, Focus=${diag.audioFocusState}, TxPkts=${diag.micChunksSent})")
+            appendLine("Audio I/O   : In=${diag.inputSampleRateHz}Hz(${diag.activeMicSource}, Focus=${diag.audioFocusState}, Muted=${diag.isMicMuted}, TxPkts=${diag.micChunksSent})")
             appendLine("Audio VAD   : Starts=${diag.vadSpeechStarts} Ends=${diag.vadSpeechEnds} BargeIn=${diag.vadBargeIns} Floor=${String.format(Locale.US, "%.4f", diag.noiseFloorRms)}")
-            appendLine("Audio Out   : ${diag.outputSampleRateHz}Hz Q=${diag.queueDepth} Drop=${diag.queueOverflows} Muted=${diag.isSpeakerMuted}")
+            appendLine("Audio Out   : ${diag.outputSampleRateHz}Hz Q=${diag.queueDepth} Drop=${diag.queueOverflows} SpeakerMuted=${diag.isSpeakerMuted}")
             appendLine("Music State : ${phoneAgentExecutor.musicStatusSummary()}")
-            appendLine("Voice Model : ${prefs.model} | Voice=${prefs.voice}")
-            appendLine("Permissions : Mic=${hasMicPermission()} | Acc=${YueAccessibilityService.reconcileState(this@MainActivity, prefs)} | Notif=${YueNotificationListener.isEnabled(this@MainActivity)} | ScreenCap=${ScreenCaptureManager.sessionState(prefs)}")
-            appendLine("Backend     : $latestBackendStatusText")
-            appendLine("Gmail OAuth : ${if (prefs.gmailAccessToken.isNotBlank()) "Authorized" else "Not linked"} | Apps=${connectedAppsRepository.getAll().size}")
+            appendLine("Permissions : Mic=${hasMicPermission()} | Acc=${YueAccessibilityService.reconcileState(this@MainActivity, prefs)} | BatteryExempt=$batteryExempt | Notif=${YueNotificationListener.isEnabled(this@MainActivity)} | ScreenShare=${ScreenCaptureManager.sessionState(prefs)}")
+            appendLine("Acc Logs    : ${YueAccessibilityService.getDiagSummary()}")
+            appendLine("Backend/App : $latestBackendStatusText | Gmail=${if (prefs.gmailAccessToken.isNotBlank()) "Authorized" else "Not linked"} | Webhooks=${connectedAppsRepository.getAll().size}")
             appendLine("--- Verified Command History ---")
             val cmds = YueRuntime.commandHistoryStore.getRecent(5)
             if (cmds.isEmpty()) {

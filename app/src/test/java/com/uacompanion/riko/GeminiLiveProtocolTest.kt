@@ -389,8 +389,10 @@ class GeminiLiveProtocolTest {
     }
 
     @Test
-    fun voiceStateMachine_enforces10StatesAndValidTransitions() {
-        assertEquals(10, VoiceSessionState.entries.size)
+    fun voiceStateMachine_enforces11StatesAndValidTransitions() {
+        assertEquals(11, VoiceSessionState.entries.size)
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.IDLE, VoiceSessionState.WAKE_WORD_DETECTED))
+        assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.WAKE_WORD_DETECTED, VoiceSessionState.CONNECTING))
         assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.IDLE, VoiceSessionState.CONNECTING))
         assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.CONNECTING, VoiceSessionState.CONNECTED))
         assertTrue(VoiceStateMachine.canTransition(VoiceSessionState.CONNECTED, VoiceSessionState.LISTENING))
@@ -530,11 +532,12 @@ class GeminiLiveProtocolTest {
         assertTrue(okOpen.first)
 
         val names = ToolRegistry.DEFINITIONS.map { it.name }.toSet()
-        assertTrue(names.containsAll(listOf("open_app", "search_screen", "tap_element", "type_text", "scroll_screen", "press_back", "read_screen", "capture_screen_context", "media_play", "media_pause", "media_next", "media_previous", "check_app_status", "play_next_result", "retry_last_command")))
+        assertTrue(names.containsAll(listOf("open_app", "search_screen", "tap_element", "type_text", "scroll_screen", "press_back", "read_screen", "capture_screen_context", "media_play", "media_pause", "media_next", "media_previous", "check_app_status", "play_next_result", "retry_last_command", "search_files", "list_files", "rename_file", "move_file", "delete_file")))
+        assertTrue(ToolRegistry.DEFINITIONS.first { it.name == "delete_file" }.sensitive)
     }
 
     @Test
-    fun wakeWordMatcher_andResponseSanitizer_workCleanly() {
+    fun wakeWordMatcher_andResponseSanitizer_enforceFeminineGrammar() {
         assertTrue(WakeWordMatcher.matchesWakePhrase("hey yue", isFinalResult = false))
         assertTrue(WakeWordMatcher.matchesWakePhrase("hey you", isFinalResult = false))
         assertTrue(WakeWordMatcher.matchesWakePhrase("ok yue", isFinalResult = true))
@@ -542,12 +545,103 @@ class GeminiLiveProtocolTest {
         assertFalse(WakeWordMatcher.matchesWakePhrase("thank you very much for helping me", isFinalResult = true))
         assertFalse(WakeWordMatcher.matchesWakePhrase("[unk]", isFinalResult = true))
 
-        val rawLeak = "Haan senpai! `list_installed_apps` tool query: youtube\n`open_app` tool query: com.google.android.youtube\nMain open kar rahi hoon."
+        val rawLeak = "Haan senpai! `list_installed_apps` tool query: youtube\n`open_app` tool query: com.google.android.youtube\nMain open kar raha hoon aur main dekh lunga."
         val cleaned = YueResponseSanitizer.sanitizeOutputText(rawLeak, "Rohit")
         assertFalse(cleaned.contains("senpai", ignoreCase = true))
         assertFalse(cleaned.contains("tool query", ignoreCase = true))
         assertTrue(cleaned.contains("Rohit"))
-        assertTrue(cleaned.contains("Main open kar rahi hoon."))
+        assertTrue(cleaned.contains("kar rahi hoon"))
+        assertTrue(cleaned.contains("dekh lungi"))
+    }
+
+    @Test
+    fun geminiModelCatalog_separatesTextAndLiveModelsAndClassifiesHttpErrors() {
+        val rawModels = """
+            {
+              "models": [
+                {
+                  "name": "models/gemini-3.5-flash-lite",
+                  "displayName": "Gemini 3.5 Flash-Lite",
+                  "supportedGenerationMethods": ["generateContent", "streamGenerateContent"]
+                },
+                {
+                  "name": "models/gemini-2.5-flash-native-audio-preview-12-2025",
+                  "displayName": "Gemini 2.5 Flash Native Audio Preview",
+                  "supportedGenerationMethods": ["bidiGenerateContent"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = GeminiModelCatalog.parseModelsListJson(rawModels)
+        assertEquals(2, parsed.size)
+        assertTrue(parsed[0].supportsGenerateContent)
+        assertFalse(parsed[0].supportsBidiLive)
+        assertTrue(parsed[1].supportsBidiLive)
+        assertTrue(parsed[1].supportsNativeAudio)
+
+        assertTrue(GeminiModelCatalog.isTextOnlyModelName("models/gemini-3.5-flash-lite"))
+        assertTrue(GeminiModelCatalog.isTextOnlyModelName("models/gemini-2.5-flash"))
+        assertTrue(GeminiModelCatalog.isKnownLiveAudioCapable("models/gemini-2.5-flash-native-audio-preview-12-2025"))
+        assertFalse(GeminiModelCatalog.isKnownLiveAudioCapable("models/gemini-3.5-flash-lite"))
+
+        val e404 = GeminiModelCatalog.classifyError(404, "models/gemini-2.5-flash is no longer available to new users")
+        assertEquals(GeminiErrorCategory.MODEL_NOT_FOUND, e404.category)
+        assertTrue(e404.shouldFallbackModel)
+
+        val e1007 = GeminiModelCatalog.classifyError(1007, "The audio content type (CONTENT_TYPE_AUDIO) is not supported for this model")
+        assertEquals(GeminiErrorCategory.AUDIO_MODALITY_MISMATCH, e1007.category)
+        assertTrue(e1007.shouldFallbackModel)
+
+        val e429 = GeminiModelCatalog.classifyError(429, "Quota exceeded")
+        assertEquals(GeminiErrorCategory.RATE_LIMITED, e429.category)
+        assertTrue(e429.shouldRetry)
+
+        val e400 = GeminiModelCatalog.classifyError(400, "Invalid field")
+        assertEquals(GeminiErrorCategory.BAD_REQUEST, e400.category)
+        assertFalse(e400.shouldRetry)
+
+        val e503 = GeminiModelCatalog.classifyError(503, "Service unavailable")
+        assertEquals(GeminiErrorCategory.SERVICE_UNAVAILABLE, e503.category)
+        assertTrue(e503.shouldRetry)
+    }
+
+    @Test
+    fun memoryRelevanceScorer_isolatesUnrelatedTopicsAndHonorsExpiration() {
+        val now = 1_700_000_000_000L
+        val smartwatch = MemoryEntry(
+            id = "m-sw",
+            category = "fact",
+            content = "User's smartwatch battery was 25% yesterday",
+            source = "voice",
+            createdAtMs = now - 3600_000L,
+            updatedAtMs = now - 3600_000L
+        )
+        val expiredTopic = MemoryEntry(
+            id = "m-exp",
+            category = "fact",
+            content = "Temporary smartwatch alert",
+            source = "voice",
+            createdAtMs = now - 7200_000L,
+            updatedAtMs = now - 7200_000L,
+            expiresAtMs = now - 1000L
+        )
+
+        val weatherTokens = MemoryBrainHelper.tokenizeForRelevance("Aaj weather kaisa hai?")
+        assertTrue(MemoryBrainHelper.scoreRelevance(smartwatch, weatherTokens, now) < 20)
+
+        val watchTokens = MemoryBrainHelper.tokenizeForRelevance("Meri smartwatch ki battery check karo")
+        assertTrue(MemoryBrainHelper.scoreRelevance(smartwatch, watchTokens, now) >= 35)
+        assertEquals(-1, MemoryBrainHelper.scoreRelevance(expiredTopic, watchTokens, now))
+    }
+
+    @Test
+    fun pipelineMetricsTracker_recordsLatencyAndSuppressesDuplicateErrors() {
+        PipelineMetricsTracker.resetErrorDeduplicator()
+        PipelineMetricsTracker.recordStageLatency("text_api", 420L)
+        assertEquals(420L, PipelineMetricsTracker.getStageLatency("text_api"))
+        assertTrue(PipelineMetricsTracker.shouldEmitError("Network error 503", windowMs = 5000L))
+        assertFalse(PipelineMetricsTracker.shouldEmitError("Network error 503", windowMs = 5000L))
+        assertTrue(PipelineMetricsTracker.shouldEmitError("Different error 400", windowMs = 5000L))
     }
 
     @Test

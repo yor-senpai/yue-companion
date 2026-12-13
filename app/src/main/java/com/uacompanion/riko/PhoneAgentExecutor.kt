@@ -127,8 +127,15 @@ class PhoneAgentExecutor(
     private val commandHistoryStore: CommandHistoryStore? = null,
     private val musicExecutionEngine: MusicExecutionEngine = MusicExecutionEngine(context, prefs, commandHistoryStore),
     private val profileDataManager: ProfileDataManager = ProfileDataManager(prefs),
+    private val safeFileManager: SafeFileManager = SafeFileManager(context, prefs),
     private val confirmSensitiveAction: ((summary: String) -> Boolean)? = null
 ) {
+
+    @Volatile
+    private var cachedLauncherApps: List<InstalledAppInfo> = emptyList()
+
+    @Volatile
+    private var cachedAppsAtMs: Long = 0L
 
     fun countLauncherApps(): Int = queryInstalledLauncherApps().size
 
@@ -210,6 +217,23 @@ class PhoneAgentExecutor(
                 append = args.optBoolean("append", true)
             )
             "read_notes_from_folder" -> handleReadNotes(args.optString("filename", ""))
+            "search_files" -> safeFileManager.searchFiles(
+                query = args.optString("query", ""),
+                directoryHint = args.optString("directory_hint", "")
+            )
+            "list_files" -> safeFileManager.listFiles(args.optString("directory_hint", ""))
+            "rename_file" -> safeFileManager.renameFile(
+                targetName = args.optString("target_name", ""),
+                newName = args.optString("new_name", "")
+            )
+            "move_file" -> safeFileManager.moveFile(
+                targetName = args.optString("target_name", ""),
+                destinationFolder = args.optString("destination_folder", "")
+            )
+            "delete_file" -> safeFileManager.deleteFileConfirmed(
+                targetName = args.optString("target_name", ""),
+                confirmSensitiveAction = confirmSensitiveAction
+            )
             "get_device_status" -> handleGetDeviceStatus()
             "copy_to_clipboard" -> handleCopyToClipboard(args.optString("text", ""))
             else -> AgentActionResult(false, "APPS", "Unknown tool: $name", "Unknown tool: $name")
@@ -465,7 +489,11 @@ class PhoneAgentExecutor(
 
     // ── Installed App Launcher & Standard Phone Tools ──
 
-    private fun queryInstalledLauncherApps(): List<InstalledAppInfo> {
+    private fun queryInstalledLauncherApps(forceRefresh: Boolean = false): List<InstalledAppInfo> {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && cachedLauncherApps.isNotEmpty() && (now - cachedAppsAtMs) < 60_000L) {
+            return cachedLauncherApps
+        }
         return try {
             val pm = context.packageManager
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -480,9 +508,12 @@ class PhoneAgentExecutor(
                 val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
                 if (label.isBlank() || pkg == context.packageName) null
                 else InstalledAppInfo(label = label, packageName = pkg)
-            }.distinctBy { it.packageName }.sortedBy { it.label.lowercase(Locale.US) }
+            }.distinctBy { it.packageName }.sortedBy { it.label.lowercase(Locale.US) }.also { list ->
+                cachedLauncherApps = list
+                cachedAppsAtMs = now
+            }
         } catch (_: Exception) {
-            emptyList()
+            cachedLauncherApps
         }
     }
 
@@ -491,15 +522,21 @@ class PhoneAgentExecutor(
         if (cleanName.isBlank()) {
             return AgentActionResult(false, "APPS", "Missing app name", "Please provide an app_name to launch.")
         }
-        val installed = queryInstalledLauncherApps()
-        val match = JarvisCommandHelper.bestMatchingApp(cleanName, installed)
-            ?: return AgentActionResult(
+        var installed = queryInstalledLauncherApps()
+        var match = JarvisCommandHelper.bestMatchingApp(cleanName, installed)
+        if (match == null) {
+            installed = queryInstalledLauncherApps(forceRefresh = true)
+            match = JarvisCommandHelper.bestMatchingApp(cleanName, installed)
+        }
+        if (match == null) {
+            return AgentActionResult(
                 success = false,
                 orbNodeKey = "APPS",
                 badgeText = "App not found: $cleanName",
                 toolResponse = "App '$cleanName' not found. Sample installed apps: " +
                     installed.take(15).joinToString { it.label }
             )
+        }
 
         val launchIntent = context.packageManager.getLaunchIntentForPackage(match.packageName)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

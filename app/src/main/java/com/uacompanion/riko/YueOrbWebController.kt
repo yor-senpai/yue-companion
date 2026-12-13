@@ -147,6 +147,7 @@ class YueOrbWebController(
         if (!isOrbReady || isCrashed) return
         val orbState = when (state) {
             VoiceSessionState.LISTENING -> "LISTENING"
+            VoiceSessionState.WAKE_WORD_DETECTED -> "LISTENING"
             VoiceSessionState.USER_SPEAKING -> "USER_SPEAKING"
             VoiceSessionState.CONNECTING,
             VoiceSessionState.RECONNECTING,

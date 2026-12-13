@@ -65,9 +65,19 @@ class JarvisOrbView @JvmOverloads constructor(
     private var frameCount = 0
     private var fpsWindowStartNs = 0L
     private var lastDrawMs = 0L
+    private var fpsSampleSum = 0L
+    private var fpsSampleCount = 0
 
     @Volatile
     var currentFps: Int = 60
+        private set
+
+    @Volatile
+    var avgFps: Int = 60
+        private set
+
+    @Volatile
+    var frameDrops: Int = 0
         private set
 
     private var isPaused = false
@@ -251,6 +261,7 @@ class JarvisOrbView @JvmOverloads constructor(
         smoothAmplitude += (targetAmplitude - smoothAmplitude) * (dt * 12f).coerceAtMost(1f)
         val (tSpeed, tBright, tSwirl, tPulse) = when (sessionState) {
             VoiceSessionState.IDLE, VoiceSessionState.STOPPING -> Quad(0.48f, 1.00f, 0.35f, 0.035f)
+            VoiceSessionState.WAKE_WORD_DETECTED -> Quad(1.45f, 1.32f, 1.05f, 0.16f)
             VoiceSessionState.CONNECTED -> Quad(0.65f, 1.12f, 0.45f, 0.05f)
             VoiceSessionState.CONNECTING, VoiceSessionState.RECONNECTING -> Quad(1.30f, 1.15f, 1.10f, 0.08f)
             VoiceSessionState.LISTENING -> Quad(0.95f, 1.24f, 0.65f, 0.11f)
@@ -295,7 +306,17 @@ class JarvisOrbView @JvmOverloads constructor(
         if (fpsWindowStartNs == 0L) fpsWindowStartNs = nowNs
         val elapsedNs = nowNs - fpsWindowStartNs
         if (elapsedNs >= 1_000_000_000L) {
-            currentFps = ((frameCount * 1_000_000_000L) / elapsedNs).toInt().coerceIn(1, 120)
+            val fps = ((frameCount * 1_000_000_000L) / elapsedNs).toInt().coerceIn(1, 120)
+            currentFps = fps
+            fpsSampleSum += fps
+            fpsSampleCount++
+            avgFps = (fpsSampleSum / fpsSampleCount).toInt().coerceIn(1, 120)
+            val targetFloor = when (orbProfile) {
+                "low" -> 22
+                "high" -> 42
+                else -> 30
+            }
+            if (fps < targetFloor) frameDrops++
             frameCount = 0
             fpsWindowStartNs = nowNs
         }
